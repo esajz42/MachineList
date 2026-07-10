@@ -1,8 +1,6 @@
 MachineList TODO
 
-4. Import materials database
 9. Clear out fake jobs
-10. Jobs due in XXXX time plot
 
 
 DONE
@@ -15,3 +13,5 @@ DONE
 11. Filter jobs parts by assigned user
 2. Import aliased customer database
 1. Autonumbering of jobs/parts
+4. Import materials database
+10. Jobs due in XXXX time plot

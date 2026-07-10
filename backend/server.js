@@ -546,30 +546,6 @@ app.get('/api/stats', verifyToken, (req, res) => {
             });
         }),
         new Promise((resolve, reject) => {
-            let procQuery = "SELECT name, SUM(remakes) as total_remakes, SUM(time_spent_minutes) as total_time FROM processes";
-            let procParams = [];
-            if (assignedTo) { procQuery += " WHERE assigned_to = ?"; procParams.push(assignedTo); }
-            procQuery += " GROUP BY name ORDER BY total_remakes DESC, total_time DESC LIMIT 10";
-            
-            db.all(procQuery, procParams, (err, rows) => {
-                if (err) reject(err); else resolve({ bottlenecks: rows });
-            });
-        }),
-        new Promise((resolve, reject) => {
-            let trendQuery = `
-                SELECT date(updated_at) as date, SUM(time_spent_minutes) as daily_time 
-                FROM processes 
-                WHERE time_spent_minutes > 0 
-            `;
-            let trendParams = [];
-            if (assignedTo) { trendQuery += " AND assigned_to = ?"; trendParams.push(assignedTo); }
-            trendQuery += " GROUP BY date(updated_at) ORDER BY date DESC LIMIT 14";
-            
-            db.all(trendQuery, trendParams, (err, rows) => {
-                if (err) reject(err); else resolve({ biTrends: rows.reverse() }); // Oldest to newest for charts
-            });
-        }),
-        new Promise((resolve, reject) => {
             let taskQuery = `
                 SELECT 'job' as type, jobs.id as entity_id, jobs.name as title, jobs.status, jobs.due_date, users.username as assigned_to_username
                 FROM jobs LEFT JOIN users ON jobs.assigned_to = users.id WHERE jobs.status != 'Completed'
@@ -601,6 +577,81 @@ app.get('/api/stats', verifyToken, (req, res) => {
                 ORDER BY a.created_at DESC LIMIT 5
             `, [], (err, rows) => {
                 if (err) reject(err); else resolve({ recentActivity: rows });
+            });
+        })
+    ])
+    .then(results => {
+        results.forEach(r => Object.assign(stats, r));
+        res.json(stats);
+    })
+    .catch(err => {
+        res.status(500).json({ error: err.message });
+    });
+});
+
+app.get('/api/bi-stats', [verifyToken, requireManager], (req, res) => {
+    const stats = {};
+    const { start_date, end_date } = req.query;
+
+    let dateFilter = '';
+    let params = [];
+    
+    // Add time boundary if provided
+    if (start_date && end_date) {
+        dateFilter = ' AND updated_at BETWEEN ? AND ?';
+        params = [start_date + ' 00:00:00', end_date + ' 23:59:59'];
+    }
+
+    Promise.all([
+        // Worker Efficiency
+        new Promise((resolve, reject) => {
+            let q = `
+                SELECT u.username, SUM(p.time_spent_minutes) as total_time, SUM(p.remakes) as total_remakes, COUNT(p.id) as tasks_completed
+                FROM processes p
+                JOIN users u ON p.assigned_to = u.id
+                WHERE p.status = 'Completed' ${dateFilter}
+                GROUP BY u.id
+            `;
+            db.all(q, params, (err, rows) => {
+                if (err) reject(err); else resolve({ workerEfficiency: rows });
+            });
+        }),
+        // Process Efficiency
+        new Promise((resolve, reject) => {
+            let q = `
+                SELECT COALESCE(pt.name, p.name) as process_type_name, AVG(p.time_spent_minutes) as avg_time, SUM(p.remakes) as total_remakes
+                FROM processes p
+                LEFT JOIN process_types pt ON p.process_type_id = pt.id
+                WHERE p.status = 'Completed' ${dateFilter}
+                GROUP BY COALESCE(p.process_type_id, p.name)
+            `;
+            db.all(q, params, (err, rows) => {
+                if (err) reject(err); else resolve({ processEfficiency: rows });
+            });
+        }),
+        // Delivery Performance
+        new Promise((resolve, reject) => {
+            let q = `
+                SELECT 
+                    SUM(CASE WHEN date(updated_at) <= date(due_date) THEN 1 ELSE 0 END) as on_time,
+                    SUM(CASE WHEN date(updated_at) > date(due_date) THEN 1 ELSE 0 END) as late
+                FROM jobs
+                WHERE status = 'Completed' AND due_date IS NOT NULL ${dateFilter}
+            `;
+            db.get(q, params, (err, row) => {
+                if (err) reject(err); else resolve({ deliveryPerformance: row || { on_time: 0, late: 0 } });
+            });
+        }),
+        // Throughput Trends
+        new Promise((resolve, reject) => {
+            let q = `
+                SELECT date(updated_at) as date, SUM(time_spent_minutes) as daily_time 
+                FROM processes 
+                WHERE time_spent_minutes > 0 ${dateFilter}
+                GROUP BY date(updated_at) ORDER BY date ASC
+            `;
+            db.all(q, params, (err, rows) => {
+                if (err) reject(err); else resolve({ biTrends: rows });
             });
         })
     ])

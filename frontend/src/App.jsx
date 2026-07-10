@@ -24,16 +24,20 @@ const Navbar = () => {
         <Cpu size={28} className="text-accent" />
         <span>MachineList</span>
       </Link>
-      <div className="flex gap-4 items-center">
-        {(user.role === 'admin' || user.role === 'manager') && (
-          <Link to="/admin" className="btn btn-secondary">
-            <Settings size={16} /> Admin
-          </Link>
-        )}
-        <span className="text-muted">Logged in as {user.username} ({user.role})</span>
-        <button onClick={logout} className="btn btn-secondary" title="Logout">
-          <LogOut size={18} />
-        </button>
+      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '0.25rem' }}>
+        <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
+          {(user.role === 'admin' || user.role === 'manager') && (
+            <Link to="/admin" className="btn btn-secondary" style={{ padding: '0.4rem 0.8rem' }}>
+              <Settings size={16} /> Admin
+            </Link>
+          )}
+          <button onClick={logout} className="btn btn-secondary" title="Logout" style={{ padding: '0.4rem 0.8rem' }}>
+            <LogOut size={18} /> Logout
+          </button>
+        </div>
+        <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+          Logged in as <strong style={{ color: 'var(--text-color)' }}>{user.username}</strong> ({user.role})
+        </span>
       </div>
     </nav>
   );

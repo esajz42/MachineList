@@ -1,8 +1,9 @@
 import React, { useState, useEffect, useContext } from 'react';
 import { Link } from 'react-router-dom';
 import { AuthContext } from '../AuthContext';
-import { Plus, Briefcase, Clock, Settings, BarChart2, ChevronDown, ChevronRight, Grid, List, Users, User } from 'lucide-react';
+import { Plus, Briefcase, Clock, Settings, BarChart2, ChevronDown, ChevronRight, Grid, List, Users, User, Target } from 'lucide-react';
 import AnalyticsView from './AnalyticsView';
+import BIDashboard from './BIDashboard';
 
 const Dashboard = () => {
   const [activeTab, setActiveTab] = useState('jobs'); // 'analytics', 'jobs', or 'parts'
@@ -328,23 +329,45 @@ const Dashboard = () => {
 
   return (
     <div className="animate-fade-in">
-      <div className="flex-between" style={{ marginBottom: '2rem', flexWrap: 'wrap', gap: '1rem' }}>
-        <div style={{ display: 'flex', gap: '1rem', alignItems: 'center', flexWrap: 'wrap' }}>
-          <button className={`btn ${activeTab === 'analytics' ? '' : 'btn-secondary'}`} onClick={() => setActiveTab('analytics')}>
-            <BarChart2 size={18} /> Morning Briefing
-          </button>
-          <button className={`btn ${activeTab === 'jobs' ? '' : 'btn-secondary'}`} onClick={() => setActiveTab('jobs')}>
-            <Briefcase size={18} /> Jobs
-          </button>
-          <button className={`btn ${activeTab === 'parts' ? '' : 'btn-secondary'}`} onClick={() => setActiveTab('parts')}>
-            <Settings size={18} /> Parts
-          </button>
-          <button className={`btn ${activeTab === 'processes' ? '' : 'btn-secondary'}`} onClick={() => setActiveTab('processes')}>
-            <Grid size={18} /> Processes
-          </button>
+      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', marginBottom: '2.5rem', gap: '1.5rem' }}>
+        <div style={{ display: 'flex', gap: '1rem', alignItems: 'center', flexWrap: 'wrap', justifyContent: 'center' }}>
+          
+          {/* Group 1: Analytics */}
+          <div style={{ display: 'flex', gap: '0.5rem', background: 'rgba(255,255,255,0.05)', padding: '0.25rem', borderRadius: '8px' }}>
+            <button 
+              className={`btn ${activeTab === 'analytics' ? '' : 'btn-secondary'}`}
+              onClick={() => setActiveTab('analytics')}
+            >
+              <BarChart2 size={18} /> Morning Briefing
+            </button>
+            
+            {(user.role === 'manager' || user.role === 'admin') && (
+              <button 
+                className={`btn ${activeTab === 'bi' ? '' : 'btn-secondary'}`}
+                onClick={() => setActiveTab('bi')}
+              >
+                <Target size={18} /> BI Dashboard
+              </button>
+            )}
+          </div>
+
+          {/* Group 2: Core Entities */}
+          <div style={{ display: 'flex', gap: '0.5rem', background: 'rgba(255,255,255,0.05)', padding: '0.25rem', borderRadius: '8px' }}>
+            <button className={`btn ${activeTab === 'jobs' ? '' : 'btn-secondary'}`} onClick={() => setActiveTab('jobs')}>
+              <Briefcase size={18} /> Jobs
+            </button>
+            <button className={`btn ${activeTab === 'parts' ? '' : 'btn-secondary'}`} onClick={() => setActiveTab('parts')}>
+              <Settings size={18} /> Parts
+            </button>
+            <button className={`btn ${activeTab === 'processes' ? '' : 'btn-secondary'}`} onClick={() => setActiveTab('processes')}>
+              <Grid size={18} /> Processes
+            </button>
+          </div>
+
+          {/* Group 3: Catalogs / Admin */}
           {user.role === 'admin' && (
-            <>
-              <button className={`btn ${activeTab === 'customers' ? '' : 'btn-secondary'}`} onClick={() => setActiveTab('customers')} style={{ marginLeft: '1rem' }}>
+            <div style={{ display: 'flex', gap: '0.5rem', background: 'rgba(255,255,255,0.05)', padding: '0.25rem', borderRadius: '8px' }}>
+              <button className={`btn ${activeTab === 'customers' ? '' : 'btn-secondary'}`} onClick={() => setActiveTab('customers')}>
                 <Users size={18} /> Customers
               </button>
               <button className={`btn ${activeTab === 'materials' ? '' : 'btn-secondary'}`} onClick={() => setActiveTab('materials')}>
@@ -353,11 +376,11 @@ const Dashboard = () => {
               <button className={`btn ${activeTab === 'process_types' ? '' : 'btn-secondary'}`} onClick={() => setActiveTab('process_types')}>
                 Process Types
               </button>
-            </>
+            </div>
           )}
         </div>
         
-        <div style={{ display: 'flex', gap: '1rem', alignItems: 'center' }}>
+        <div style={{ display: 'flex', gap: '1rem', alignItems: 'center', flexWrap: 'wrap', justifyContent: 'center' }}>
           {activeTab !== 'analytics' && activeTab !== 'customers' && (
             <>
               <select 
@@ -434,10 +457,12 @@ const Dashboard = () => {
         </div>
       </div>
 
-      {loading && activeTab !== 'analytics' ? (
+      {loading && activeTab !== 'analytics' && activeTab !== 'bi' ? (
         <div style={{textAlign: 'center', marginTop: '3rem'}}>Loading...</div>
       ) : activeTab === 'analytics' ? (
         <AnalyticsView />
+      ) : activeTab === 'bi' && (user.role === 'admin' || user.role === 'manager') ? (
+        <BIDashboard />
       ) : activeTab === 'jobs' ? (
         // JOBS VIEW
         filteredJobs.length === 0 ? (
