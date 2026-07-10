@@ -1,0 +1,15 @@
+version: '3.8'
+
+services:
+  machinelist-app:
+    build: .
+    container_name: machinelist_server
+    restart: always
+    ports:
+      - "80:3001"
+    volumes:
+      - ./data/database.sqlite:/app/backend/database.sqlite
+      - ./data/uploads:/app/backend/uploads
+    environment:
+      - NODE_ENV=production
+      - JWT_SECRET=change-this-secret-in-production

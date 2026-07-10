@@ -1,0 +1,17 @@
+MachineList TODO
+
+4. Import materials database
+9. Clear out fake jobs
+10. Jobs due in XXXX time plot
+
+
+DONE
+12. Email jeff@mcclinticrdm.com
+5. Sort jobs by due date (visualization, color code list by days to due, calendar maybe?)
+3. Enable editing of jobs/parts/proceddures (only for admins and managers)
+6. Add a "Quoting" status before "Pending"
+7. Sort jobs by status
+8. Verify artifact retrival/download works
+11. Filter jobs parts by assigned user
+2. Import aliased customer database
+1. Autonumbering of jobs/parts

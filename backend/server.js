@@ -1,0 +1,716 @@
+const express = require('express');
+const cors = require('cors');
+const bcrypt = require('bcryptjs');
+const jwt = require('jsonwebtoken');
+const path = require('path');
+const fs = require('fs');
+const multer = require('multer');
+const db = require('./database');
+
+const app = express();
+const PORT = process.env.PORT || 3001;
+const JWT_SECRET = process.env.JWT_SECRET || 'machine-shop-secret-key-123'; // In production, use env var
+
+// Middleware
+app.use(cors());
+app.use(express.json());
+
+// Setup uploads directory
+const uploadsDir = path.join(__dirname, 'uploads');
+if (!fs.existsSync(uploadsDir)){
+    fs.mkdirSync(uploadsDir);
+}
+// app.use('/uploads', express.static(uploadsDir)); // Removed to restrict access to Admins
+
+// Setup multer for file uploads
+const storage = multer.diskStorage({
+    destination: (req, file, cb) => {
+        cb(null, uploadsDir);
+    },
+    filename: (req, file, cb) => {
+        const uniqueSuffix = Date.now() + '-' + Math.round(Math.random() * 1E9);
+        cb(null, uniqueSuffix + '-' + file.originalname);
+    }
+});
+const upload = multer({ storage: storage });
+
+// --- Auth Routes ---
+app.post('/api/auth/login', (req, res) => {
+    const { username, password } = req.body;
+    db.get("SELECT * FROM users WHERE username = ?", [username], (err, user) => {
+        if (err) return res.status(500).json({ error: err.message });
+        if (!user) return res.status(401).json({ error: 'Invalid credentials' });
+
+        const passwordIsValid = bcrypt.compareSync(password, user.password_hash);
+        if (!passwordIsValid) return res.status(401).json({ error: 'Invalid credentials' });
+
+        const token = jwt.sign({ id: user.id, role: user.role, username: user.username }, JWT_SECRET, {
+            expiresIn: 86400 // 24 hours
+        });
+
+        res.status(200).json({
+            id: user.id,
+            username: user.username,
+            role: user.role,
+            accessToken: token
+        });
+    });
+});
+
+// Middleware to verify token
+function verifyToken(req, res, next) {
+    const token = req.headers['x-access-token'] || req.headers['authorization']?.split(' ')[1];
+    if (!token) return res.status(403).json({ error: 'No token provided.' });
+
+    jwt.verify(token, JWT_SECRET, (err, decoded) => {
+        if (err) return res.status(401).json({ error: 'Unauthorized!' });
+        req.userId = decoded.id;
+        req.userRole = decoded.role;
+        req.username = decoded.username;
+        next();
+    });
+}
+
+// Middleware for manager role (allows admin too)
+function requireManager(req, res, next) {
+    if (req.userRole !== 'manager' && req.userRole !== 'admin') {
+        return res.status(403).json({ error: 'Require Manager or Admin Role!' });
+    }
+    next();
+}
+
+// Middleware for admin role
+function requireAdmin(req, res, next) {
+    if (req.userRole !== 'admin') {
+        return res.status(403).json({ error: 'Require Admin Role!' });
+    }
+    next();
+}
+
+// Helper to log actions
+function logAction(userId, username, action, entityType, entityId, details = null) {
+    db.run(
+        "INSERT INTO audit_logs (user_id, username, action, entity_type, entity_id, details) VALUES (?, ?, ?, ?, ?, ?)",
+        [userId, username, action, entityType, entityId, details],
+        (err) => { if (err) console.error("Audit Log Error:", err); }
+    );
+}
+
+// --- Customers API ---
+app.get('/api/customers', verifyToken, (req, res) => {
+    db.all("SELECT * FROM customers ORDER BY name ASC", [], (err, customers) => {
+        if (err) return res.status(500).json({ error: err.message });
+        res.json(customers);
+    });
+});
+
+app.post('/api/customers', [verifyToken, requireManager], (req, res) => {
+    const { name } = req.body;
+    db.run("INSERT INTO customers (name) VALUES (?)", [name], function(err) {
+        if (err) return res.status(500).json({ error: err.message });
+        logAction(req.userId, req.username, 'CREATE_CUSTOMER', 'customer', this.lastID, JSON.stringify({ name }));
+        res.json({ id: this.lastID, name });
+    });
+});
+
+app.put('/api/customers/:id', [verifyToken, requireAdmin], (req, res) => {
+    const { name } = req.body;
+    db.run("UPDATE customers SET name = ? WHERE id = ?", [name, req.params.id], function(err) {
+        if (err) return res.status(500).json({ error: err.message });
+        logAction(req.userId, req.username, 'UPDATE_CUSTOMER', 'customer', req.params.id, JSON.stringify({ name }));
+        res.json({ message: 'Customer updated' });
+    });
+});
+
+app.delete('/api/customers/:id', [verifyToken, requireAdmin], (req, res) => {
+    db.run("DELETE FROM customers WHERE id = ?", [req.params.id], function(err) {
+        if (err) return res.status(500).json({ error: err.message });
+        logAction(req.userId, req.username, 'DELETE_CUSTOMER', 'customer', req.params.id, null);
+        res.json({ message: 'Customer deleted' });
+    });
+});
+
+// --- Materials API ---
+app.get('/api/materials', verifyToken, (req, res) => {
+    db.all("SELECT * FROM materials ORDER BY name ASC", [], (err, rows) => {
+        if (err) return res.status(500).json({ error: err.message });
+        res.json(rows);
+    });
+});
+app.post('/api/materials', [verifyToken, requireManager], (req, res) => {
+    db.run("INSERT INTO materials (name) VALUES (?)", [req.body.name], function(err) {
+        if (err) return res.status(500).json({ error: err.message });
+        res.json({ id: this.lastID, name: req.body.name });
+    });
+});
+app.put('/api/materials/:id', [verifyToken, requireAdmin], (req, res) => {
+    db.run("UPDATE materials SET name = ? WHERE id = ?", [req.body.name, req.params.id], function(err) {
+        if (err) return res.status(500).json({ error: err.message });
+        res.json({ message: 'Material updated' });
+    });
+});
+app.delete('/api/materials/:id', [verifyToken, requireAdmin], (req, res) => {
+    db.run("DELETE FROM materials WHERE id = ?", [req.params.id], function(err) {
+        if (err) return res.status(500).json({ error: err.message });
+        res.json({ message: 'Material deleted' });
+    });
+});
+
+// --- Process Types API ---
+app.get('/api/process-types', verifyToken, (req, res) => {
+    db.all("SELECT * FROM process_types ORDER BY name ASC", [], (err, rows) => {
+        if (err) return res.status(500).json({ error: err.message });
+        res.json(rows);
+    });
+});
+app.post('/api/process-types', [verifyToken, requireManager], (req, res) => {
+    db.run("INSERT INTO process_types (name) VALUES (?)", [req.body.name], function(err) {
+        if (err) return res.status(500).json({ error: err.message });
+        res.json({ id: this.lastID, name: req.body.name });
+    });
+});
+app.put('/api/process-types/:id', [verifyToken, requireAdmin], (req, res) => {
+    db.run("UPDATE process_types SET name = ? WHERE id = ?", [req.body.name, req.params.id], function(err) {
+        if (err) return res.status(500).json({ error: err.message });
+        res.json({ message: 'Process type updated' });
+    });
+});
+app.delete('/api/process-types/:id', [verifyToken, requireAdmin], (req, res) => {
+    db.run("DELETE FROM process_types WHERE id = ?", [req.params.id], function(err) {
+        if (err) return res.status(500).json({ error: err.message });
+        res.json({ message: 'Process type deleted' });
+    });
+});
+
+// --- Jobs API ---
+app.get('/api/jobs', verifyToken, (req, res) => {
+    db.all(`
+        SELECT jobs.id, jobs.name, jobs.customer_id, jobs.due_date, jobs.status, jobs.notes, jobs.created_at, jobs.updated_at, jobs.assigned_to, users.username as assigned_to_username 
+        FROM jobs 
+        LEFT JOIN users ON jobs.assigned_to = users.id 
+        ORDER BY jobs.created_at DESC
+    `, [], (err, jobs) => {
+        if (err) return res.status(500).json({ error: err.message });
+        db.all("SELECT * FROM parts", [], (err, parts) => {
+            if (err) return res.status(500).json({ error: err.message });
+            jobs.forEach(job => {
+                job.parts = parts.filter(p => p.job_id === job.id);
+            });
+            res.json(jobs);
+        });
+    });
+});
+
+app.post('/api/jobs', [verifyToken, requireManager], (req, res) => {
+    const { name, customer_id, new_customer_name, due_date, notes, assigned_to, status } = req.body;
+    const initialStatus = status || 'Quoting';
+
+    const insertJob = (custId) => {
+        db.run(
+            "INSERT INTO jobs (name, customer_id, due_date, notes, assigned_to, status) VALUES (?, ?, ?, ?, ?, ?)",
+            [name, custId, due_date, notes, assigned_to, initialStatus],
+            function(err) {
+                if (err) return res.status(500).json({ error: err.message });
+                const jobId = this.lastID;
+                const autonumberName = `JOB-${jobId}` + (name ? `: ${name}` : '');
+                
+                db.run("UPDATE jobs SET name = ? WHERE id = ?", [autonumberName, jobId], (updateErr) => {
+                    if (updateErr) console.error("Error setting autonumber:", updateErr);
+                    logAction(req.userId, req.username, 'CREATE_JOB', 'job', jobId, JSON.stringify({ name: autonumberName, customer_id: custId }));
+                    res.json({ id: jobId, name: autonumberName, customer_id: custId, due_date, assigned_to, status: initialStatus });
+                });
+            }
+        );
+    };
+
+    if (new_customer_name) {
+        db.run("INSERT INTO customers (name) VALUES (?)", [new_customer_name], function(err) {
+            if (err) return res.status(500).json({ error: "Failed to create new customer: " + err.message });
+            insertJob(this.lastID);
+        });
+    } else {
+        insertJob(customer_id);
+    }
+});
+
+app.put('/api/jobs/:id', [verifyToken, requireManager], (req, res) => {
+    const { name, customer_id, new_customer_name, due_date, notes, assigned_to, status } = req.body;
+
+    const updateJob = (custId) => {
+        db.run(
+            "UPDATE jobs SET name = COALESCE(?, name), customer_id = COALESCE(?, customer_id), notes = COALESCE(?, notes), assigned_to = COALESCE(?, assigned_to), due_date = COALESCE(?, due_date), status = COALESCE(?, status), updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+            [name, custId, notes, assigned_to, due_date, status, req.params.id],
+            function(err) {
+                if (err) return res.status(500).json({ error: err.message });
+                logAction(req.userId, req.username, 'UPDATE_JOB', 'job', req.params.id, JSON.stringify(req.body));
+                res.json({ message: 'Job updated' });
+            }
+        );
+    };
+
+    if (new_customer_name) {
+        db.run("INSERT INTO customers (name) VALUES (?)", [new_customer_name], function(err) {
+            if (err) return res.status(500).json({ error: "Failed to create new customer: " + err.message });
+            updateJob(this.lastID);
+        });
+    } else {
+        updateJob(customer_id);
+    }
+});
+
+app.get('/api/jobs/:id', verifyToken, (req, res) => {
+    const jobId = req.params.id;
+    db.get(`
+        SELECT jobs.id, jobs.name, jobs.customer_id, jobs.due_date, jobs.status, jobs.notes, jobs.created_at, jobs.updated_at, jobs.assigned_to, users.username as assigned_to_username 
+        FROM jobs 
+        LEFT JOIN users ON jobs.assigned_to = users.id 
+        WHERE jobs.id = ?
+    `, [jobId], (err, job) => {
+        if (err) return res.status(500).json({ error: err.message });
+        if (!job) return res.status(404).json({ error: 'Job not found' });
+        
+        db.all(`
+            SELECT parts.*, users.username as assigned_to_username 
+            FROM parts 
+            LEFT JOIN users ON parts.assigned_to = users.id 
+            WHERE job_id = ?
+        `, [jobId], (err, parts) => {
+            if (err) return res.status(500).json({ error: err.message });
+            job.parts = parts;
+            res.json(job);
+        });
+    });
+});
+
+// --- Parts API ---
+app.get('/api/parts', verifyToken, (req, res) => {
+    db.all(`
+        SELECT parts.*, jobs.name as job_name, users.username as assigned_to_username, materials.name as material_name
+        FROM parts 
+        JOIN jobs ON parts.job_id = jobs.id 
+        LEFT JOIN users ON parts.assigned_to = users.id
+        LEFT JOIN materials ON parts.material_id = materials.id
+        ORDER BY parts.created_at DESC
+    `, [], (err, rows) => {
+        if (err) return res.status(500).json({ error: err.message });
+        res.json(rows);
+    });
+});
+app.get('/api/parts/:id', verifyToken, (req, res) => {
+    const partId = req.params.id;
+    db.get(`
+        SELECT parts.*, users.username as assigned_to_username, materials.name as material_name
+        FROM parts 
+        LEFT JOIN users ON parts.assigned_to = users.id 
+        LEFT JOIN materials ON parts.material_id = materials.id
+        WHERE parts.id = ?
+    `, [partId], (err, part) => {
+        if (err) return res.status(500).json({ error: err.message });
+        if (!part) return res.status(404).json({ error: 'Part not found' });
+        
+        db.all(`
+            SELECT processes.*, users.username as assigned_to_username, process_types.name as process_type_name
+            FROM processes 
+            LEFT JOIN users ON processes.assigned_to = users.id 
+            LEFT JOIN process_types ON processes.process_type_id = process_types.id
+            WHERE part_id = ? ORDER BY order_index ASC
+        `, [partId], (err, processes) => {
+            if (err) return res.status(500).json({ error: err.message });
+            part.processes = processes;
+            res.json(part);
+        });
+    });
+});
+
+app.get('/api/processes', verifyToken, (req, res) => {
+    db.all(`
+        SELECT processes.*, parts.part_number, jobs.name as job_name, users.username as assigned_to_username, process_types.name as process_type_name
+        FROM processes
+        JOIN parts ON processes.part_id = parts.id
+        JOIN jobs ON parts.job_id = jobs.id
+        LEFT JOIN users ON processes.assigned_to = users.id
+        LEFT JOIN process_types ON processes.process_type_id = process_types.id
+        ORDER BY processes.updated_at DESC
+    `, [], (err, processes) => {
+        if (err) return res.status(500).json({ error: err.message });
+        res.json(processes);
+    });
+});
+
+app.post('/api/jobs/:id/parts', [verifyToken, requireManager], (req, res) => {
+    const jobId = req.params.id;
+    const { part_number, description, quantity, material_id, new_material_name, assigned_to, due_date } = req.body;
+    
+    const insertPart = (matId) => {
+        db.run(
+            "INSERT INTO parts (job_id, part_number, description, quantity, material_id, assigned_to, due_date) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            [jobId, part_number, description, quantity, matId, assigned_to, due_date],
+            function(err) {
+                if (err) return res.status(500).json({ error: err.message });
+                const partId = this.lastID;
+                const autonumberName = `PRT-${partId}` + (part_number ? `: ${part_number}` : '');
+                
+                db.run("UPDATE parts SET part_number = ? WHERE id = ?", [autonumberName, partId], (updateErr) => {
+                    if (updateErr) console.error("Error setting autonumber:", updateErr);
+                    logAction(req.userId, req.username, 'CREATE_PART', 'part', partId, JSON.stringify({ part_number: autonumberName, description, material_id: matId }));
+                    res.json({ id: partId, part_number: autonumberName, assigned_to, due_date, material_id: matId });
+                });
+            }
+        );
+    };
+
+    if (material_id === 'new' && new_material_name) {
+        db.run("INSERT INTO materials (name) VALUES (?)", [new_material_name], function(err) {
+            if (err) return res.status(500).json({ error: err.message });
+            insertPart(this.lastID);
+        });
+    } else {
+        insertPart(material_id || null);
+    }
+});
+
+app.put('/api/parts/:id', [verifyToken, requireManager], (req, res) => {
+    const { part_number, description, quantity, material_id, new_material_name, assigned_to, due_date } = req.body;
+    
+    const updatePart = (matId) => {
+        db.run(
+            "UPDATE parts SET part_number = COALESCE(?, part_number), description = COALESCE(?, description), quantity = COALESCE(?, quantity), material_id = COALESCE(?, material_id), assigned_to = COALESCE(?, assigned_to), due_date = COALESCE(?, due_date), updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+            [part_number, description, quantity, matId, assigned_to, due_date, req.params.id],
+            function(err) {
+                if (err) return res.status(500).json({ error: err.message });
+                logAction(req.userId, req.username, 'UPDATE_PART', 'part', req.params.id, JSON.stringify(req.body));
+                res.json({ message: 'Part updated' });
+            }
+        );
+    };
+
+    if (material_id === 'new' && new_material_name) {
+        db.run("INSERT INTO materials (name) VALUES (?)", [new_material_name], function(err) {
+            if (err) return res.status(500).json({ error: err.message });
+            updatePart(this.lastID);
+        });
+    } else {
+        updatePart(material_id); // allow null or undefined to flow through COALESCE
+    }
+});
+
+// --- Processes API ---
+app.post('/api/parts/:id/processes', [verifyToken, requireManager], (req, res) => {
+    const partId = req.params.id;
+    const { name, process_type_id, new_process_type_name, instructions, order_index, assigned_to, due_date } = req.body;
+    
+    const insertProcess = (typeId) => {
+        db.run(
+            "INSERT INTO processes (part_id, name, process_type_id, instructions, order_index, assigned_to, due_date) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            [partId, name, typeId, instructions, order_index, assigned_to, due_date],
+            function(err) {
+                if (err) return res.status(500).json({ error: err.message });
+                const processId = this.lastID;
+                const autonumberName = `PRC-${processId}` + (name ? `: ${name}` : '');
+                
+                db.run("UPDATE processes SET name = ? WHERE id = ?", [autonumberName, processId], (updateErr) => {
+                    if (updateErr) console.error("Error setting autonumber:", updateErr);
+                    logAction(req.userId, req.username, 'CREATE_PROCESS', 'process', processId, JSON.stringify({ name: autonumberName, process_type_id: typeId }));
+                    res.json({ id: processId, name: autonumberName, process_type_id: typeId, assigned_to, due_date });
+                });
+            }
+        );
+    };
+
+    if (process_type_id === 'new' && new_process_type_name) {
+        db.run("INSERT INTO process_types (name) VALUES (?)", [new_process_type_name], function(err) {
+            if (err) return res.status(500).json({ error: err.message });
+            insertProcess(this.lastID);
+        });
+    } else {
+        insertProcess(process_type_id || null);
+    }
+});
+
+app.put('/api/processes/:id', verifyToken, (req, res) => {
+    const processId = req.params.id;
+    const { status, time_spent_minutes, problem_notes, remakes } = req.body;
+    
+    // Admins and managers can assign and set due dates, plus edit basic info
+    let { name, process_type_id, new_process_type_name, instructions, order_index, assigned_to, due_date } = req.body;
+    if (req.userRole !== 'admin' && req.userRole !== 'manager') {
+        name = undefined;
+        process_type_id = undefined;
+        new_process_type_name = undefined;
+        instructions = undefined;
+        order_index = undefined;
+        assigned_to = undefined;
+        due_date = undefined; // Do not overwrite if they are a machinist
+    }
+
+    const updateProcess = (typeId) => {
+        db.run(
+            `UPDATE processes SET 
+                name = COALESCE(?, name),
+                process_type_id = COALESCE(?, process_type_id),
+                instructions = COALESCE(?, instructions),
+                order_index = COALESCE(?, order_index),
+                status = COALESCE(?, status), 
+                time_spent_minutes = COALESCE(?, time_spent_minutes),
+                problem_notes = COALESCE(?, problem_notes),
+                remakes = COALESCE(?, remakes),
+                assigned_to = COALESCE(?, assigned_to),
+                due_date = COALESCE(?, due_date),
+                updated_by_user_id = ?,
+                updated_at = CURRENT_TIMESTAMP
+            WHERE id = ?`,
+            [name, typeId, instructions, order_index, status, time_spent_minutes, problem_notes, remakes, assigned_to, due_date, req.userId, processId],
+            function(err) {
+                if (err) return res.status(500).json({ error: err.message });
+                logAction(req.userId, req.username, 'UPDATE_PROCESS', 'process', processId, JSON.stringify(req.body));
+                res.json({ message: 'Process updated' });
+            }
+        );
+    };
+
+    if (process_type_id === 'new' && new_process_type_name) {
+        db.run("INSERT INTO process_types (name) VALUES (?)", [new_process_type_name], function(err) {
+            if (err) return res.status(500).json({ error: err.message });
+            updateProcess(this.lastID);
+        });
+    } else {
+        updateProcess(process_type_id);
+    }
+});
+
+// --- Files/Artifacts API ---
+app.post('/api/upload', [verifyToken, upload.single('file')], (req, res) => {
+    if (!req.file) return res.status(400).json({ error: 'No file uploaded' });
+    
+    const { entity_type, entity_id } = req.body; // 'job', 'part', 'process'
+    
+    db.run(
+        "INSERT INTO files (entity_type, entity_id, file_name, file_path, uploaded_by_user_id) VALUES (?, ?, ?, ?, ?)",
+        [entity_type, entity_id, req.file.originalname, req.file.filename, req.userId],
+        function(err) {
+            if (err) return res.status(500).json({ error: err.message });
+            res.json({ id: this.lastID, file_name: req.file.originalname, path: `/uploads/${req.file.filename}` });
+        }
+    );
+});
+
+app.get('/api/files/:entity_type/:entity_id', verifyToken, (req, res) => {
+    db.all(
+        "SELECT * FROM files WHERE entity_type = ? AND entity_id = ? ORDER BY created_at DESC",
+        [req.params.entity_type, req.params.entity_id],
+        (err, rows) => {
+            if (err) return res.status(500).json({ error: err.message });
+            res.json(rows);
+        }
+    );
+});
+
+app.get('/api/downloads/:filename', [verifyToken, requireAdmin], (req, res) => {
+    const filePath = path.join(uploadsDir, req.params.filename);
+    if (fs.existsSync(filePath)) {
+        res.download(filePath);
+    } else {
+        res.status(404).send('File not found');
+    }
+});
+
+// --- Analytics API ---
+app.get('/api/stats', verifyToken, (req, res) => {
+    const stats = {};
+    const assignedTo = req.query.assigned_to;
+    
+    let jobQuery = "SELECT status, COUNT(*) as count FROM jobs";
+    let partQuery = "SELECT status, COUNT(*) as count FROM parts";
+    let jobParams = [];
+    let partParams = [];
+
+    if (assignedTo) {
+        jobQuery += " WHERE assigned_to = ?";
+        jobParams.push(assignedTo);
+        partQuery += " WHERE assigned_to = ?";
+        partParams.push(assignedTo);
+    }
+
+    jobQuery += " GROUP BY status";
+    partQuery += " GROUP BY status";
+
+    Promise.all([
+        new Promise((resolve, reject) => {
+            db.all(jobQuery, jobParams, (err, rows) => {
+                if (err) reject(err); else resolve({ jobStatus: rows });
+            });
+        }),
+        new Promise((resolve, reject) => {
+            db.all(partQuery, partParams, (err, rows) => {
+                if (err) reject(err); else resolve({ partStatus: rows });
+            });
+        }),
+        new Promise((resolve, reject) => {
+            let procQuery = "SELECT name, SUM(remakes) as total_remakes, SUM(time_spent_minutes) as total_time FROM processes";
+            let procParams = [];
+            if (assignedTo) { procQuery += " WHERE assigned_to = ?"; procParams.push(assignedTo); }
+            procQuery += " GROUP BY name ORDER BY total_remakes DESC, total_time DESC LIMIT 10";
+            
+            db.all(procQuery, procParams, (err, rows) => {
+                if (err) reject(err); else resolve({ bottlenecks: rows });
+            });
+        }),
+        new Promise((resolve, reject) => {
+            let trendQuery = `
+                SELECT date(updated_at) as date, SUM(time_spent_minutes) as daily_time 
+                FROM processes 
+                WHERE time_spent_minutes > 0 
+            `;
+            let trendParams = [];
+            if (assignedTo) { trendQuery += " AND assigned_to = ?"; trendParams.push(assignedTo); }
+            trendQuery += " GROUP BY date(updated_at) ORDER BY date DESC LIMIT 14";
+            
+            db.all(trendQuery, trendParams, (err, rows) => {
+                if (err) reject(err); else resolve({ biTrends: rows.reverse() }); // Oldest to newest for charts
+            });
+        }),
+        new Promise((resolve, reject) => {
+            let taskQuery = `
+                SELECT 'job' as type, jobs.id as entity_id, jobs.name as title, jobs.status, jobs.due_date, users.username as assigned_to_username
+                FROM jobs LEFT JOIN users ON jobs.assigned_to = users.id WHERE jobs.status != 'Completed'
+            `;
+            let taskParams = [];
+            if (assignedTo) { taskQuery += " AND jobs.assigned_to = ?"; taskParams.push(assignedTo); }
+
+            taskQuery += ` UNION ALL 
+                SELECT 'part' as type, parts.id as entity_id, parts.part_number as title, parts.status, parts.due_date, users.username as assigned_to_username
+                FROM parts LEFT JOIN users ON parts.assigned_to = users.id WHERE parts.status != 'Completed'
+            `;
+            if (assignedTo) { taskQuery += " AND parts.assigned_to = ?"; taskParams.push(assignedTo); }
+
+            taskQuery += ` UNION ALL 
+                SELECT 'process' as type, processes.part_id as entity_id, processes.name as title, processes.status, processes.due_date, users.username as assigned_to_username
+                FROM processes LEFT JOIN users ON processes.assigned_to = users.id WHERE processes.status != 'Completed'
+            `;
+            if (assignedTo) { taskQuery += " AND processes.assigned_to = ?"; taskParams.push(assignedTo); }
+            
+            db.all(taskQuery, taskParams, (err, rows) => {
+                if (err) reject(err); else resolve({ taskList: rows });
+            });
+        }),
+        new Promise((resolve, reject) => {
+            db.all(`
+                SELECT a.*, u.username 
+                FROM activity_logs a 
+                JOIN users u ON a.user_id = u.id 
+                ORDER BY a.created_at DESC LIMIT 5
+            `, [], (err, rows) => {
+                if (err) reject(err); else resolve({ recentActivity: rows });
+            });
+        })
+    ])
+    .then(results => {
+        results.forEach(r => Object.assign(stats, r));
+        res.json(stats);
+    })
+    .catch(err => {
+        res.status(500).json({ error: err.message });
+    });
+});
+
+app.get('/api/health', (req, res) => {
+    res.json({ status: 'ok' });
+});
+
+// --- User Management API ---
+app.get('/api/users/list', verifyToken, (req, res) => {
+    db.all("SELECT id, username FROM users", [], (err, users) => {
+        if (err) return res.status(500).json({ error: err.message });
+        res.json(users);
+    });
+});
+
+app.get('/api/users', [verifyToken, requireAdmin], (req, res) => {
+    db.all("SELECT id, username, role, created_at FROM users", [], (err, users) => {
+        if (err) return res.status(500).json({ error: err.message });
+        res.json(users);
+    });
+});
+
+app.post('/api/users', [verifyToken, requireAdmin], (req, res) => {
+    const { username, password, role } = req.body;
+    const hash = bcrypt.hashSync(password, 8);
+    db.run("INSERT INTO users (username, password_hash, role) VALUES (?, ?, ?)", [username, hash, role], function(err) {
+        if (err) return res.status(500).json({ error: err.message });
+        logAction(req.userId, req.username, 'CREATE_USER', 'user', this.lastID, JSON.stringify({ username, role }));
+        res.json({ id: this.lastID, username, role });
+    });
+});
+
+app.put('/api/users/:id', [verifyToken, requireAdmin], (req, res) => {
+    const { role, password } = req.body;
+    if (password) {
+        const hash = bcrypt.hashSync(password, 8);
+        db.run("UPDATE users SET role = ?, password_hash = ? WHERE id = ?", [role, hash, req.params.id], function(err) {
+            if (err) return res.status(500).json({ error: err.message });
+            logAction(req.userId, req.username, 'UPDATE_USER_PASSWORD', 'user', req.params.id, JSON.stringify({ role }));
+            res.json({ message: 'User updated' });
+        });
+    } else {
+        db.run("UPDATE users SET role = ? WHERE id = ?", [role, req.params.id], function(err) {
+            if (err) return res.status(500).json({ error: err.message });
+            logAction(req.userId, req.username, 'UPDATE_USER_ROLE', 'user', req.params.id, JSON.stringify({ role }));
+            res.json({ message: 'User updated' });
+        });
+    }
+});
+
+app.delete('/api/users/:id', [verifyToken, requireAdmin], (req, res) => {
+    db.run("DELETE FROM users WHERE id = ?", [req.params.id], function(err) {
+        if (err) return res.status(500).json({ error: err.message });
+        logAction(req.userId, req.username, 'DELETE_USER', 'user', req.params.id);
+        res.json({ message: 'User deleted' });
+    });
+});
+
+// --- Audit Logs API ---
+app.get('/api/audit_logs', [verifyToken, requireManager], (req, res) => {
+    db.all("SELECT * FROM audit_logs ORDER BY created_at DESC", [], (err, logs) => {
+        if (err) return res.status(500).json({ error: err.message });
+        res.json(logs);
+    });
+});
+
+// --- Delete Endpoints ---
+app.delete('/api/jobs/:id', [verifyToken, requireManager], (req, res) => {
+    db.run("DELETE FROM jobs WHERE id = ?", [req.params.id], function(err) {
+        if (err) return res.status(500).json({ error: err.message });
+        logAction(req.userId, req.username, 'DELETE_JOB', 'job', req.params.id);
+        res.json({ message: 'Job deleted' });
+    });
+});
+app.delete('/api/parts/:id', [verifyToken, requireManager], (req, res) => {
+    db.run("DELETE FROM parts WHERE id = ?", [req.params.id], function(err) {
+        if (err) return res.status(500).json({ error: err.message });
+        logAction(req.userId, req.username, 'DELETE_PART', 'part', req.params.id);
+        res.json({ message: 'Part deleted' });
+    });
+});
+app.delete('/api/processes/:id', [verifyToken, requireManager], (req, res) => {
+    db.run("DELETE FROM processes WHERE id = ?", [req.params.id], function(err) {
+        if (err) return res.status(500).json({ error: err.message });
+        logAction(req.userId, req.username, 'DELETE_PROCESS', 'process', req.params.id);
+        res.json({ message: 'Process deleted' });
+    });
+});
+
+// --- Serve React Frontend ---
+const frontendPath = path.join(__dirname, 'public');
+app.use(express.static(frontendPath));
+
+app.use((req, res, next) => {
+    if (req.method === 'GET' && !req.path.startsWith('/api')) {
+        res.sendFile(path.join(frontendPath, 'index.html'));
+    } else {
+        next();
+    }
+});
+
+app.listen(PORT, () => {
+    console.log(`Backend server running on port ${PORT}`);
+});
