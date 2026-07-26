@@ -176,7 +176,7 @@ const JobDetail = () => {
   const handleUpdatePart = async (e) => {
     e.preventDefault();
     try {
-      const res = await fetch(`/api/parts/${activeEditPart.id}`, {
+      const res = await fetch(`/api/parts/${activeEditPart}`, {
         method: 'PUT',
         headers: {
           'Content-Type': 'application/json',

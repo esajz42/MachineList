@@ -191,7 +191,11 @@ app.get('/api/jobs', verifyToken, (req, res) => {
         ORDER BY jobs.created_at DESC
     `, [], (err, jobs) => {
         if (err) return res.status(500).json({ error: err.message });
-        db.all("SELECT * FROM parts", [], (err, parts) => {
+        db.all(`
+            SELECT parts.*, materials.name as material_name 
+            FROM parts 
+            LEFT JOIN materials ON parts.material_id = materials.id
+        `, [], (err, parts) => {
             if (err) return res.status(500).json({ error: err.message });
             jobs.forEach(job => {
                 job.parts = parts.filter(p => p.job_id === job.id);
@@ -270,9 +274,10 @@ app.get('/api/jobs/:id', verifyToken, (req, res) => {
         if (!job) return res.status(404).json({ error: 'Job not found' });
         
         db.all(`
-            SELECT parts.*, users.username as assigned_to_username 
+            SELECT parts.*, users.username as assigned_to_username, materials.name as material_name
             FROM parts 
             LEFT JOIN users ON parts.assigned_to = users.id 
+            LEFT JOIN materials ON parts.material_id = materials.id
             WHERE job_id = ?
         `, [jobId], (err, parts) => {
             if (err) return res.status(500).json({ error: err.message });
@@ -370,14 +375,26 @@ app.post('/api/jobs/:id/parts', [verifyToken, requireManager], (req, res) => {
 });
 
 app.put('/api/parts/:id', [verifyToken, requireManager], (req, res) => {
+    console.log("PUT /api/parts/:id called with body:", req.body);
     const { part_number, description, quantity, material_id, new_material_name, assigned_to, due_date } = req.body;
     
     const updatePart = (matId) => {
+        // Parse empty strings to null to ensure correct DB types
+        const finalMatId = matId === '' ? null : matId;
+        const finalAssignedTo = assigned_to === '' ? null : assigned_to;
+        const finalDueDate = due_date === '' ? null : due_date;
+
+        console.log("Executing SQL with params:", [part_number, description, quantity, finalMatId, finalAssignedTo, finalDueDate, req.params.id]);
+
         db.run(
-            "UPDATE parts SET part_number = COALESCE(?, part_number), description = COALESCE(?, description), quantity = COALESCE(?, quantity), material_id = COALESCE(?, material_id), assigned_to = COALESCE(?, assigned_to), due_date = COALESCE(?, due_date), updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-            [part_number, description, quantity, matId, assigned_to, due_date, req.params.id],
+            "UPDATE parts SET part_number = COALESCE(?, part_number), description = COALESCE(?, description), quantity = COALESCE(?, quantity), material_id = ?, assigned_to = ?, due_date = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+            [part_number, description, quantity, finalMatId, finalAssignedTo, finalDueDate, req.params.id],
             function(err) {
-                if (err) return res.status(500).json({ error: err.message });
+                if (err) {
+                    console.error("SQL Error in PUT /api/parts/:id:", err);
+                    return res.status(500).json({ error: err.message });
+                }
+                console.log("Update successful. Rows changed:", this.changes);
                 logAction(req.userId, req.username, 'UPDATE_PART', 'part', req.params.id, JSON.stringify(req.body));
                 res.json({ message: 'Part updated' });
             }
@@ -390,7 +407,7 @@ app.put('/api/parts/:id', [verifyToken, requireManager], (req, res) => {
             updatePart(this.lastID);
         });
     } else {
-        updatePart(material_id); // allow null or undefined to flow through COALESCE
+        updatePart(material_id);
     }
 });
 

@@ -1,7 +1,7 @@
 MachineList TODO
 
-9. Clear out fake jobs
-
+Material shows as None in part
+Machinists need to download artifacts
 
 DONE
 12. Email jeff@mcclinticrdm.com
@@ -15,3 +15,4 @@ DONE
 1. Autonumbering of jobs/parts
 4. Import materials database
 10. Jobs due in XXXX time plot
+9. Clear out fake jobs
