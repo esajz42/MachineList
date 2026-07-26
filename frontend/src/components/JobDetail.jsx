@@ -1,7 +1,8 @@
 import React, { useState, useEffect, useContext } from 'react';
 import { useParams, Link, useNavigate } from 'react-router-dom';
 import { AuthContext } from '../AuthContext';
-import { ArrowLeft, Plus, FileText, Upload, Trash2 } from 'lucide-react';
+import { ArrowLeft, Plus, FileText, Upload, Trash2, MessageSquare } from 'lucide-react';
+import NotesSection from './NotesSection';
 
 const JobDetail = () => {
   const { id } = useParams();
@@ -324,6 +325,7 @@ const JobDetail = () => {
             </label>
           </div>
         </div>
+        <NotesSection entityType="job" entityId={job.id} />
       </div>
 
       <div className="flex-between" style={{ marginBottom: '1.5rem' }}>
@@ -369,6 +371,8 @@ const JobDetail = () => {
                 Processes &rarr;
               </Link>
             </div>
+            {/* Modal-style button for Part Notes to avoid clutter, or just a small collapsible section. Let's do a simple inline NotesSection here since it's constrained in height. */}
+            <NotesSection entityType="part" entityId={part.id} />
           </div>
         ))}
       </div>

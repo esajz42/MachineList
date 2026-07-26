@@ -2,6 +2,7 @@ import React, { useState, useEffect, useContext } from 'react';
 import { useParams, Link, useNavigate } from 'react-router-dom';
 import { AuthContext } from '../AuthContext';
 import { ArrowLeft, Plus, CheckCircle, Clock, AlertTriangle, Trash2 } from 'lucide-react';
+import NotesSection from './NotesSection';
 
 const ProcessView = () => {
   const { id } = useParams();
@@ -241,6 +242,8 @@ const ProcessView = () => {
                 <strong>Problem Note:</strong> {proc.problem_notes}
               </div>
             )}
+            
+            <NotesSection entityType="process" entityId={proc.id} />
           </div>
         ))}
         {part.processes?.length === 0 && (

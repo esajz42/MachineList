@@ -744,6 +744,75 @@ app.get('/api/audit_logs', [verifyToken, requireManager], (req, res) => {
     });
 });
 
+// --- Notes API ---
+app.get('/api/notes/:entityType/:entityId', verifyToken, (req, res) => {
+    db.all(`
+        SELECT notes.*, users.username 
+        FROM notes 
+        JOIN users ON notes.user_id = users.id 
+        WHERE entity_type = ? AND entity_id = ? 
+        ORDER BY created_at ASC
+    `, [req.params.entityType, req.params.entityId], (err, rows) => {
+        if (err) return res.status(500).json({ error: err.message });
+        res.json(rows);
+    });
+});
+
+app.post('/api/notes', verifyToken, (req, res) => {
+    const { entity_type, entity_id, content } = req.body;
+    db.run(
+        "INSERT INTO notes (entity_type, entity_id, user_id, content) VALUES (?, ?, ?, ?)",
+        [entity_type, entity_id, req.userId, content],
+        function(err) {
+            if (err) return res.status(500).json({ error: err.message });
+            logAction(req.userId, req.username, 'ADD_NOTE', entity_type, entity_id, 'Added note');
+            res.status(201).json({ id: this.lastID });
+        }
+    );
+});
+
+// --- Messages API ---
+app.get('/api/messages/unread-count', verifyToken, (req, res) => {
+    db.get("SELECT COUNT(*) as count FROM messages WHERE receiver_id = ? AND is_read = 0", [req.userId], (err, row) => {
+        if (err) return res.status(500).json({ error: err.message });
+        res.json({ count: row.count });
+    });
+});
+
+app.get('/api/messages/conversation/:userId', verifyToken, (req, res) => {
+    const otherUserId = req.params.userId;
+    
+    // First, mark unread messages from this user as read
+    db.run("UPDATE messages SET is_read = 1 WHERE sender_id = ? AND receiver_id = ? AND is_read = 0", [otherUserId, req.userId], function(err) {
+        if (err) console.error("Error marking messages as read:", err);
+        
+        // Then fetch the conversation
+        db.all(`
+            SELECT messages.*, s.username as sender_name, r.username as receiver_name
+            FROM messages
+            JOIN users s ON messages.sender_id = s.id
+            JOIN users r ON messages.receiver_id = r.id
+            WHERE (sender_id = ? AND receiver_id = ?) OR (sender_id = ? AND receiver_id = ?)
+            ORDER BY created_at ASC
+        `, [req.userId, otherUserId, otherUserId, req.userId], (err, rows) => {
+            if (err) return res.status(500).json({ error: err.message });
+            res.json(rows);
+        });
+    });
+});
+
+app.post('/api/messages', verifyToken, (req, res) => {
+    const { receiver_id, content } = req.body;
+    db.run(
+        "INSERT INTO messages (sender_id, receiver_id, content) VALUES (?, ?, ?)",
+        [req.userId, receiver_id, content],
+        function(err) {
+            if (err) return res.status(500).json({ error: err.message });
+            res.status(201).json({ id: this.lastID, sender_id: req.userId, receiver_id, content, is_read: 0, created_at: new Date().toISOString() });
+        }
+    );
+});
+
 // --- Delete Endpoints ---
 app.delete('/api/jobs/:id', [verifyToken, requireManager], (req, res) => {
     db.run("DELETE FROM jobs WHERE id = ?", [req.params.id], function(err) {
