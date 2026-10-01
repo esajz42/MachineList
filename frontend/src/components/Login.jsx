@@ -72,9 +72,7 @@ const Login = () => {
           </button>
         </form>
         
-        <p style={{ marginTop: '1.5rem', textAlign: 'center', color: 'var(--text-muted)', fontSize: '0.875rem' }}>
-          Default manager login: admin / admin123
-        </p>
+
       </div>
     </div>
   );
