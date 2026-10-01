@@ -14,11 +14,12 @@ const JobDetail = () => {
   const [customers, setCustomers] = useState([]);
   const [materials, setMaterials] = useState([]);
   const [processTypes, setProcessTypes] = useState([]);
+  const [vendors, setVendors] = useState([]);
   const [showNewPartModal, setShowNewPartModal] = useState(false);
   const [newPart, setNewPart] = useState({ part_number: '', description: '', quantity: 1, material_id: '', new_material_name: '', assigned_to: '', due_date: '' });
 
   const [showEditJobModal, setShowEditJobModal] = useState(false);
-  const [editJobData, setEditJobData] = useState({ name: '', customer_id: '', new_customer_name: '', due_date: '', assigned_to: '', notes: '' });
+  const [editJobData, setEditJobData] = useState({ name: '', customer_id: '', new_customer_name: '', due_date: '', assigned_to: '', notes: '', status: '', quote_date: '', quote_number: '', po_date: '', job_materials: [] });
 
   const [activeEditPart, setActiveEditPart] = useState(null);
   const [editPartData, setEditPartData] = useState({ part_number: '', description: '', quantity: 1, material_id: '', new_material_name: '', assigned_to: '', due_date: '' });
@@ -53,6 +54,11 @@ const JobDetail = () => {
         headers: { 'Authorization': `Bearer ${user.accessToken}` }
       });
       if (pTypeRes.ok) setProcessTypes(await pTypeRes.json());
+
+      const vRes = await fetch('/api/vendors', {
+        headers: { 'Authorization': `Bearer ${user.accessToken}` }
+      });
+      if (vRes.ok) setVendors(await vRes.json());
     } catch (err) { console.error(err); }
   };
 
@@ -110,7 +116,11 @@ const JobDetail = () => {
       due_date: job.due_date || '',
       assigned_to: job.assigned_to || '',
       notes: job.notes || '',
-      status: job.status || 'Pending'
+      status: job.status || 'Pending',
+      quote_date: job.quote_date || '',
+      quote_number: job.quote_number || '',
+      po_date: job.po_date || '',
+      job_materials: job.job_materials ? JSON.parse(JSON.stringify(job.job_materials)) : []
     });
     setShowEditJobModal(true);
   };
@@ -129,9 +139,15 @@ const JobDetail = () => {
       if (res.ok) {
         setShowEditJobModal(false);
         fetchJob();
-        // Refresh customers in case a new one was added
+        // Refresh customers, materials, vendors in case new ones were added
         const custRes = await fetch('/api/customers', { headers: { 'Authorization': `Bearer ${user.accessToken}` } });
         if (custRes.ok) setCustomers(await custRes.json());
+        
+        const matRes = await fetch('/api/materials', { headers: { 'Authorization': `Bearer ${user.accessToken}` } });
+        if (matRes.ok) setMaterials(await matRes.json());
+
+        const vRes = await fetch('/api/vendors', { headers: { 'Authorization': `Bearer ${user.accessToken}` } });
+        if (vRes.ok) setVendors(await vRes.json());
       }
     } catch (err) { console.error(err); }
   };
@@ -161,6 +177,25 @@ const JobDetail = () => {
     }
   };
 
+  const handleView = async (file) => {
+    try {
+      const filename = file.file_path.split('/').pop();
+      const res = await fetch(`/api/downloads/${filename}`, {
+        headers: { 'Authorization': `Bearer ${user.accessToken}` }
+      });
+      if (res.ok) {
+        const blob = await res.blob();
+        const url = window.URL.createObjectURL(blob);
+        window.open(url, '_blank');
+      } else {
+        alert("Unauthorized or file not found.");
+      }
+    } catch (e) {
+      console.error(e);
+      alert("Error viewing file.");
+    }
+  };
+
   const openEditPartModal = (part) => {
     setActiveEditPart(part.id);
     setEditPartData({
@@ -170,7 +205,8 @@ const JobDetail = () => {
       material_id: part.material_id || '',
       new_material_name: '',
       assigned_to: part.assigned_to || '',
-      due_date: part.due_date || ''
+      due_date: part.due_date || '',
+      status: part.status || 'Pending'
     });
   };
 
@@ -298,10 +334,41 @@ const JobDetail = () => {
             )}
           </div>
         </div>
-        <div style={{ color: 'var(--text-muted)', marginBottom: '1rem' }}>
-          <p><strong>Customer:</strong> {job.customer_id ? `Customer #${job.customer_id}` : 'No Customer'}</p>
-          <p><strong>Due Date:</strong> {job.due_date}</p>
-          {job.notes && <p><strong>Notes:</strong> {job.notes}</p>}
+        <div style={{ color: 'var(--text-muted)', marginBottom: '1rem', display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
+          <div>
+            <p><strong>Customer:</strong> {job.customer_id ? `Customer #${job.customer_id}` : 'No Customer'}</p>
+            <p><strong>Due Date:</strong> {job.due_date}</p>
+            {job.quote_date && <p><strong>Quote Date:</strong> {job.quote_date}</p>}
+            {job.quote_number && <p><strong>Quote Number:</strong> {job.quote_number}</p>}
+            {job.po_date && <p><strong>PO Received:</strong> {job.po_date}</p>}
+            {job.notes && <p><strong>Notes:</strong> {job.notes}</p>}
+          </div>
+          <div style={{ background: 'rgba(0,0,0,0.1)', padding: '1rem', borderRadius: '8px', border: '1px solid var(--border-color)' }}>
+            <h4 style={{ margin: '0 0 1rem 0', color: 'var(--text-main)', fontSize: '0.9rem' }}>Material Tracking</h4>
+            {(!job.job_materials || job.job_materials.length === 0) ? (
+              <p style={{ fontStyle: 'italic', fontSize: '0.8rem', margin: 0 }}>No materials added.</p>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+                {job.job_materials.map((mat, idx) => (
+                  <div key={idx} style={{ background: 'rgba(0,0,0,0.2)', padding: '0.75rem', borderRadius: '4px', fontSize: '0.8rem', border: '1px solid var(--border-color)' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.25rem' }}>
+                      <strong>{mat.material_name || 'Unknown Material'}</strong>
+                      <span style={{ color: 'var(--text-muted)' }}>{mat.vendor_name || 'No Vendor'}</span>
+                    </div>
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '0.5rem', marginBottom: '0.25rem' }}>
+                      <span>Qty: {mat.quantity || '-'} {mat.units || ''}</span>
+                      <span>Cost: {mat.cost ? `$${mat.cost}` : '-'}</span>
+                    </div>
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '0.5rem', color: 'var(--text-muted)' }}>
+                      <span>Ordered: {mat.order_date || '-'}</span>
+                      <span>Due: {mat.due_date || '-'}</span>
+                      <span style={{ color: mat.received_date ? 'var(--success)' : 'inherit' }}>Rcvd: {mat.received_date || '-'}</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
         </div>
 
         <div style={{ marginTop: '1.5rem', paddingTop: '1.5rem', borderTop: 'var(--glass-border)' }}>
@@ -311,9 +378,14 @@ const JobDetail = () => {
               <span key={f.id} style={{ display: 'inline-flex', alignItems: 'center', gap: '0.5rem', background: 'var(--bg-card)', padding: '0.5rem 1rem', borderRadius: '8px', border: 'var(--glass-border)' }}>
                 <FileText size={16} /> {f.file_name}
                 {user.role === 'admin' && (
-                  <button onClick={() => handleDownload(f)} className="btn btn-secondary" style={{ padding: '0.25rem 0.5rem', marginLeft: '0.5rem', fontSize: '0.8rem' }}>
-                    Download
-                  </button>
+                  <>
+                    <button onClick={() => handleView(f)} className="btn btn-secondary" style={{ padding: '0.25rem 0.5rem', marginLeft: '0.5rem', fontSize: '0.8rem' }}>
+                      View
+                    </button>
+                    <button onClick={() => handleDownload(f)} className="btn btn-secondary" style={{ padding: '0.25rem 0.5rem', marginLeft: '0.5rem', fontSize: '0.8rem' }}>
+                      Download
+                    </button>
+                  </>
                 )}
               </span>
             ))}
@@ -444,7 +516,96 @@ const JobDetail = () => {
               {editJobData.customer_id === 'new' && (
                 <input type="text" placeholder="New Customer Name" required value={editJobData.new_customer_name} onChange={e => setEditJobData({...editJobData, new_customer_name: e.target.value})} style={{ marginBottom: '1rem' }} />
               )}
-              <input type="date" placeholder="Due Date" value={editJobData.due_date} onChange={e => setEditJobData({...editJobData, due_date: e.target.value})} />
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem', marginBottom: '1rem' }}>
+                <div>
+                  <label style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: '0.2rem', display: 'block' }}>Quote Date</label>
+                  <input type="date" value={editJobData.quote_date} onChange={e => setEditJobData({...editJobData, quote_date: e.target.value})} />
+                </div>
+                <div>
+                  <label style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: '0.2rem', display: 'block' }}>Quote Number</label>
+                  <input type="text" placeholder="Quote Number" value={editJobData.quote_number} onChange={e => setEditJobData({...editJobData, quote_number: e.target.value})} />
+                </div>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem', marginBottom: '1rem' }}>
+                <div>
+                  <label style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: '0.2rem', display: 'block' }}>PO Received Date</label>
+                  <input type="date" value={editJobData.po_date} onChange={e => setEditJobData({...editJobData, po_date: e.target.value})} />
+                </div>
+                <div>
+                  <label style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: '0.2rem', display: 'block' }}>Job Due Date</label>
+                  <input type="date" value={editJobData.due_date} onChange={e => setEditJobData({...editJobData, due_date: e.target.value})} />
+                </div>
+              </div>
+
+              <div style={{ border: '1px solid var(--border-color)', padding: '1rem', borderRadius: '8px', marginBottom: '1rem' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
+                  <h4 style={{ margin: '0', fontSize: '0.9rem', color: 'var(--text-muted)' }}>Material Tracking</h4>
+                  <button type="button" className="btn btn-secondary" style={{ padding: '0.25rem 0.5rem', fontSize: '0.8rem' }} onClick={() => setEditJobData({...editJobData, job_materials: [...(editJobData.job_materials || []), { material_id: '', vendor_id: '', quantity: '', units: '', cost: '', order_date: '', due_date: '', received_date: '' }]})}>+ Add Material</button>
+                </div>
+                
+                {(editJobData.job_materials || []).length === 0 && (
+                  <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)', fontStyle: 'italic', margin: 0 }}>No materials added.</p>
+                )}
+
+                {(editJobData.job_materials || []).map((mat, index) => (
+                  <div key={index} style={{ padding: '1rem', background: 'rgba(0,0,0,0.2)', borderRadius: '8px', marginBottom: '1rem', border: '1px solid var(--border-color)' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.5rem' }}>
+                      <strong style={{ fontSize: '0.8rem' }}>Material #{index + 1}</strong>
+                      <button type="button" style={{ background: 'transparent', border: 'none', color: 'var(--danger)', cursor: 'pointer', fontSize: '0.8rem' }} onClick={() => {
+                        const updated = [...editJobData.job_materials];
+                        updated.splice(index, 1);
+                        setEditJobData({...editJobData, job_materials: updated});
+                      }}>Remove</button>
+                    </div>
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem', marginBottom: '0.5rem' }}>
+                      <div>
+                        <label style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: '0.2rem', display: 'block' }}>Material</label>
+                        <select value={mat.material_id} onChange={e => { const u = [...editJobData.job_materials]; u[index].material_id = e.target.value; setEditJobData({...editJobData, job_materials: u}) }} style={{ width: '100%', padding: '0.5rem', borderRadius: '4px', border: '1px solid var(--border-color)', background: 'var(--bg-main)', color: 'var(--text-main)' }}>
+                          <option value="">-- Select Material --</option>
+                          {materials.map(m => <option key={m.id} value={m.id}>{m.name}</option>)}
+                        </select>
+                      </div>
+                      <div>
+                        <label style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: '0.2rem', display: 'block' }}>Vendor</label>
+                        <select value={mat.vendor_id} onChange={e => { const u = [...editJobData.job_materials]; u[index].vendor_id = e.target.value; setEditJobData({...editJobData, job_materials: u}) }} style={{ width: '100%', padding: '0.5rem', borderRadius: '4px', border: '1px solid var(--border-color)', background: 'var(--bg-main)', color: 'var(--text-main)' }}>
+                          <option value="">-- Select Vendor --</option>
+                          {vendors.map(v => <option key={v.id} value={v.id}>{v.name}</option>)}
+                        </select>
+                      </div>
+                    </div>
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '1rem', marginBottom: '0.5rem' }}>
+                      <div>
+                        <label style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: '0.2rem', display: 'block' }}>Quantity</label>
+                        <input type="number" step="0.01" value={mat.quantity || ''} onChange={e => { const u = [...editJobData.job_materials]; u[index].quantity = e.target.value; setEditJobData({...editJobData, job_materials: u}) }} style={{ width: '100%' }} />
+                      </div>
+                      <div>
+                        <label style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: '0.2rem', display: 'block' }}>Units</label>
+                        <input type="text" placeholder="e.g. lbs, ft" value={mat.units || ''} onChange={e => { const u = [...editJobData.job_materials]; u[index].units = e.target.value; setEditJobData({...editJobData, job_materials: u}) }} style={{ width: '100%' }} />
+                      </div>
+                      <div>
+                        <label style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: '0.2rem', display: 'block' }}>Cost</label>
+                        <input type="number" step="0.01" value={mat.cost || ''} onChange={e => { const u = [...editJobData.job_materials]; u[index].cost = e.target.value; setEditJobData({...editJobData, job_materials: u}) }} style={{ width: '100%' }} />
+                      </div>
+                    </div>
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '1rem' }}>
+                      <div>
+                        <label style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: '0.2rem', display: 'block' }}>Order Date</label>
+                        <input type="date" value={mat.order_date || ''} onChange={e => { const u = [...editJobData.job_materials]; u[index].order_date = e.target.value; setEditJobData({...editJobData, job_materials: u}) }} />
+                      </div>
+                      <div>
+                        <label style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: '0.2rem', display: 'block' }}>Due Date</label>
+                        <input type="date" value={mat.due_date || ''} onChange={e => { const u = [...editJobData.job_materials]; u[index].due_date = e.target.value; setEditJobData({...editJobData, job_materials: u}) }} />
+                      </div>
+                      <div>
+                        <label style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: '0.2rem', display: 'block' }}>Received</label>
+                        <input type="date" value={mat.received_date || ''} onChange={e => { const u = [...editJobData.job_materials]; u[index].received_date = e.target.value; setEditJobData({...editJobData, job_materials: u}) }} />
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
               <select value={editJobData.assigned_to} onChange={e => setEditJobData({...editJobData, assigned_to: e.target.value})}>
                 <option value="">-- Assign To (Optional) --</option>
                 {usersList.map(u => (
@@ -452,10 +613,12 @@ const JobDetail = () => {
                 ))}
               </select>
               <select value={editJobData.status} onChange={e => setEditJobData({...editJobData, status: e.target.value})} required style={{ marginTop: '1rem', width: '100%', padding: '0.75rem', borderRadius: '8px', border: '1px solid var(--border-color)', background: 'rgba(0,0,0,0.2)', color: 'var(--text-main)' }}>
-                <option value="Quoting">Quoting</option>
                 <option value="Pending">Pending</option>
-                <option value="In Progress">In Progress</option>
-                <option value="Completed">Completed</option>
+                <option value="Quoting">Quoting</option>
+                <option value="In Process">In Process</option>
+                <option value="Paused">Paused</option>
+                <option value="Partial">Partial</option>
+                <option value="Complete">Complete</option>
               </select>
               <textarea placeholder="Additional Notes..." rows="3" value={editJobData.notes} onChange={e => setEditJobData({...editJobData, notes: e.target.value})} style={{ marginTop: '1rem' }}></textarea>
               <div style={{ display: 'flex', gap: '1rem', justifyContent: 'flex-end', marginTop: '1rem' }}>
@@ -501,6 +664,13 @@ const JobDetail = () => {
                 {usersList.map(u => (
                   <option key={u.id} value={u.id}>{u.username}</option>
                 ))}
+              </select>
+              <select value={editPartData.status} onChange={e => setEditPartData({...editPartData, status: e.target.value})} style={{ marginTop: '1rem', width: '100%', padding: '0.75rem', borderRadius: '8px', border: '1px solid var(--border-color)', background: 'rgba(0,0,0,0.2)', color: 'var(--text-main)' }}>
+                <option value="Pending">Pending</option>
+                <option value="In Process">In Process</option>
+                <option value="Paused">Paused</option>
+                <option value="Partial">Partial</option>
+                <option value="Complete">Complete</option>
               </select>
               <div style={{ display: 'flex', gap: '1rem', justifyContent: 'flex-end', marginTop: '1rem' }}>
                 <button type="button" className="btn btn-secondary" onClick={() => setActiveEditPart(null)}>Cancel</button>

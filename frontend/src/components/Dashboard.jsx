@@ -20,11 +20,12 @@ const Dashboard = () => {
   const [customers, setCustomers] = useState([]);
   const [materials, setMaterials] = useState([]);
   const [processTypes, setProcessTypes] = useState([]);
+  const [vendors, setVendors] = useState([]);
   const [loading, setLoading] = useState(true);
   const [showNewJobModal, setShowNewJobModal] = useState(false);
   const { user } = useContext(AuthContext);
 
-  const [newJob, setNewJob] = useState({ name: '', customer_id: '', new_customer_name: '', due_date: '', assigned_to: '', notes: '', status: 'Quoting' });
+  const [newJob, setNewJob] = useState({ name: '', customer_id: '', new_customer_name: '', due_date: '', assigned_to: '', notes: '', status: 'Quoting', quote_date: '', quote_number: '', po_date: '', job_materials: [] });
 
   useEffect(() => {
     fetchData();
@@ -58,6 +59,12 @@ const Dashboard = () => {
           headers: { 'Authorization': `Bearer ${user.accessToken}` }
         });
         if (pTypeRes.ok) setProcessTypes(await pTypeRes.json());
+      }
+      if (vendors.length === 0) {
+        const vRes = await fetch('/api/vendors', {
+          headers: { 'Authorization': `Bearer ${user.accessToken}` }
+        });
+        if (vRes.ok) setVendors(await vRes.json());
       }
 
       if (activeTab === 'jobs') {
@@ -96,7 +103,7 @@ const Dashboard = () => {
       });
       if (res.ok) {
         setShowNewJobModal(false);
-        setNewJob({ name: '', customer_id: '', new_customer_name: '', due_date: '', assigned_to: '', notes: '', status: 'Quoting' });
+        setNewJob({ name: '', customer_id: '', new_customer_name: '', due_date: '', assigned_to: '', notes: '', status: 'Quoting', job_materials: [] });
         if (activeTab === 'jobs') fetchData();
         // Refresh customers in case a new one was added
         const custRes = await fetch('/api/customers', { headers: { 'Authorization': `Bearer ${user.accessToken}` } });
@@ -811,7 +818,96 @@ const Dashboard = () => {
               {newJob.customer_id === 'new' && (
                 <input type="text" placeholder="New Customer Name" required value={newJob.new_customer_name} onChange={e => setNewJob({...newJob, new_customer_name: e.target.value})} style={{ marginBottom: '1rem' }} />
               )}
-              <input type="date" placeholder="Due Date" value={newJob.due_date} onChange={e => setNewJob({...newJob, due_date: e.target.value})} />
+              
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem', marginBottom: '1rem' }}>
+                <div>
+                  <label style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: '0.2rem', display: 'block' }}>Quote Date</label>
+                  <input type="date" value={newJob.quote_date} onChange={e => setNewJob({...newJob, quote_date: e.target.value})} />
+                </div>
+                <div>
+                  <label style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: '0.2rem', display: 'block' }}>Quote Number</label>
+                  <input type="text" placeholder="Quote Number" value={newJob.quote_number} onChange={e => setNewJob({...newJob, quote_number: e.target.value})} />
+                </div>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem', marginBottom: '1rem' }}>
+                <div>
+                  <label style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: '0.2rem', display: 'block' }}>PO Received Date</label>
+                  <input type="date" value={newJob.po_date} onChange={e => setNewJob({...newJob, po_date: e.target.value})} />
+                </div>
+                <div>
+                  <label style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: '0.2rem', display: 'block' }}>Job Due Date</label>
+                  <input type="date" value={newJob.due_date} onChange={e => setNewJob({...newJob, due_date: e.target.value})} />
+                </div>
+              </div>
+
+              <div style={{ border: '1px solid var(--border-color)', padding: '1rem', borderRadius: '8px', marginBottom: '1rem' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
+                  <h4 style={{ margin: '0', fontSize: '0.9rem', color: 'var(--text-muted)' }}>Material Tracking</h4>
+                  <button type="button" className="btn btn-secondary" style={{ padding: '0.25rem 0.5rem', fontSize: '0.8rem' }} onClick={() => setNewJob({...newJob, job_materials: [...(newJob.job_materials || []), { material_id: '', vendor_id: '', quantity: '', units: '', cost: '', order_date: '', due_date: '', received_date: '' }]})}>+ Add Material</button>
+                </div>
+                
+                {(newJob.job_materials || []).length === 0 && (
+                  <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)', fontStyle: 'italic', margin: 0 }}>No materials added.</p>
+                )}
+
+                {(newJob.job_materials || []).map((mat, index) => (
+                  <div key={index} style={{ padding: '1rem', background: 'rgba(0,0,0,0.2)', borderRadius: '8px', marginBottom: '1rem', border: '1px solid var(--border-color)' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.5rem' }}>
+                      <strong style={{ fontSize: '0.8rem' }}>Material #{index + 1}</strong>
+                      <button type="button" style={{ background: 'transparent', border: 'none', color: 'var(--danger)', cursor: 'pointer', fontSize: '0.8rem' }} onClick={() => {
+                        const updated = [...newJob.job_materials];
+                        updated.splice(index, 1);
+                        setNewJob({...newJob, job_materials: updated});
+                      }}>Remove</button>
+                    </div>
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem', marginBottom: '0.5rem' }}>
+                      <div>
+                        <label style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: '0.2rem', display: 'block' }}>Material</label>
+                        <select value={mat.material_id} onChange={e => { const u = [...newJob.job_materials]; u[index].material_id = e.target.value; setNewJob({...newJob, job_materials: u}) }} style={{ width: '100%', padding: '0.5rem', borderRadius: '4px', border: '1px solid var(--border-color)', background: 'var(--bg-main)', color: 'var(--text-main)' }}>
+                          <option value="">-- Select Material --</option>
+                          {materials.map(m => <option key={m.id} value={m.id}>{m.name}</option>)}
+                        </select>
+                      </div>
+                      <div>
+                        <label style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: '0.2rem', display: 'block' }}>Vendor</label>
+                        <select value={mat.vendor_id} onChange={e => { const u = [...newJob.job_materials]; u[index].vendor_id = e.target.value; setNewJob({...newJob, job_materials: u}) }} style={{ width: '100%', padding: '0.5rem', borderRadius: '4px', border: '1px solid var(--border-color)', background: 'var(--bg-main)', color: 'var(--text-main)' }}>
+                          <option value="">-- Select Vendor --</option>
+                          {vendors.map(v => <option key={v.id} value={v.id}>{v.name}</option>)}
+                        </select>
+                      </div>
+                    </div>
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '1rem', marginBottom: '0.5rem' }}>
+                      <div>
+                        <label style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: '0.2rem', display: 'block' }}>Quantity</label>
+                        <input type="number" step="0.01" value={mat.quantity} onChange={e => { const u = [...newJob.job_materials]; u[index].quantity = e.target.value; setNewJob({...newJob, job_materials: u}) }} style={{ width: '100%' }} />
+                      </div>
+                      <div>
+                        <label style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: '0.2rem', display: 'block' }}>Units</label>
+                        <input type="text" placeholder="e.g. lbs, ft" value={mat.units} onChange={e => { const u = [...newJob.job_materials]; u[index].units = e.target.value; setNewJob({...newJob, job_materials: u}) }} style={{ width: '100%' }} />
+                      </div>
+                      <div>
+                        <label style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: '0.2rem', display: 'block' }}>Cost</label>
+                        <input type="number" step="0.01" value={mat.cost} onChange={e => { const u = [...newJob.job_materials]; u[index].cost = e.target.value; setNewJob({...newJob, job_materials: u}) }} style={{ width: '100%' }} />
+                      </div>
+                    </div>
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '1rem' }}>
+                      <div>
+                        <label style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: '0.2rem', display: 'block' }}>Order Date</label>
+                        <input type="date" value={mat.order_date} onChange={e => { const u = [...newJob.job_materials]; u[index].order_date = e.target.value; setNewJob({...newJob, job_materials: u}) }} />
+                      </div>
+                      <div>
+                        <label style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: '0.2rem', display: 'block' }}>Due Date</label>
+                        <input type="date" value={mat.due_date} onChange={e => { const u = [...newJob.job_materials]; u[index].due_date = e.target.value; setNewJob({...newJob, job_materials: u}) }} />
+                      </div>
+                      <div>
+                        <label style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: '0.2rem', display: 'block' }}>Received</label>
+                        <input type="date" value={mat.received_date} onChange={e => { const u = [...newJob.job_materials]; u[index].received_date = e.target.value; setNewJob({...newJob, job_materials: u}) }} />
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
               <select value={newJob.assigned_to} onChange={e => setNewJob({...newJob, assigned_to: e.target.value})}>
                 <option value="">-- Assign To (Optional) --</option>
                 {usersList.map(u => (
@@ -821,8 +917,10 @@ const Dashboard = () => {
               <select value={newJob.status} onChange={e => setNewJob({...newJob, status: e.target.value})} required style={{ marginTop: '1rem', width: '100%', padding: '0.75rem', borderRadius: '8px', border: '1px solid var(--border-color)', background: 'rgba(0,0,0,0.2)', color: 'var(--text-main)' }}>
                 <option value="Quoting">Quoting</option>
                 <option value="Pending">Pending</option>
-                <option value="In Progress">In Progress</option>
-                <option value="Completed">Completed</option>
+                <option value="In Process">In Process</option>
+                <option value="Paused">Paused</option>
+                <option value="Partial">Partial</option>
+                <option value="Complete">Complete</option>
               </select>
               <textarea placeholder="General Notes..." rows="3" value={newJob.notes} onChange={e => setNewJob({...newJob, notes: e.target.value})} style={{ marginTop: '1rem' }} />
               <div style={{ display: 'flex', gap: '1rem', justifyContent: 'flex-end', marginTop: '1rem' }}>

@@ -182,37 +182,99 @@ app.delete('/api/process-types/:id', [verifyToken, requireAdmin], (req, res) => 
     });
 });
 
+// --- Vendors API ---
+app.get('/api/vendors', verifyToken, (req, res) => {
+    db.all("SELECT * FROM vendors ORDER BY name ASC", [], (err, rows) => {
+        if (err) return res.status(500).json({ error: err.message });
+        res.json(rows);
+    });
+});
+app.post('/api/vendors', [verifyToken, requireManager], (req, res) => {
+    db.run("INSERT INTO vendors (name) VALUES (?)", [req.body.name], function(err) {
+        if (err) return res.status(500).json({ error: err.message });
+        res.json({ id: this.lastID, name: req.body.name });
+    });
+});
+app.put('/api/vendors/:id', [verifyToken, requireAdmin], (req, res) => {
+    db.run("UPDATE vendors SET name = ? WHERE id = ?", [req.body.name, req.params.id], function(err) {
+        if (err) return res.status(500).json({ error: err.message });
+        res.json({ message: 'Vendor updated' });
+    });
+});
+app.delete('/api/vendors/:id', [verifyToken, requireAdmin], (req, res) => {
+    db.run("DELETE FROM vendors WHERE id = ?", [req.params.id], function(err) {
+        if (err) return res.status(500).json({ error: err.message });
+        res.json({ message: 'Vendor deleted' });
+    });
+});
+
 // --- Jobs API ---
 app.get('/api/jobs', verifyToken, (req, res) => {
     db.all(`
-        SELECT jobs.id, jobs.name, jobs.customer_id, jobs.due_date, jobs.status, jobs.notes, jobs.created_at, jobs.updated_at, jobs.assigned_to, users.username as assigned_to_username 
+        SELECT jobs.id, jobs.name, jobs.customer_id, jobs.due_date, jobs.status, jobs.notes, jobs.created_at, jobs.updated_at, jobs.assigned_to, jobs.quote_date, jobs.quote_number, jobs.po_date, users.username as assigned_to_username
         FROM jobs 
         LEFT JOIN users ON jobs.assigned_to = users.id 
         ORDER BY jobs.created_at DESC
     `, [], (err, jobs) => {
         if (err) return res.status(500).json({ error: err.message });
+        
         db.all(`
-            SELECT parts.*, materials.name as material_name 
-            FROM parts 
-            LEFT JOIN materials ON parts.material_id = materials.id
-        `, [], (err, parts) => {
+            SELECT job_materials.*, materials.name as material_name, vendors.name as vendor_name
+            FROM job_materials
+            LEFT JOIN materials ON job_materials.material_id = materials.id
+            LEFT JOIN vendors ON job_materials.vendor_id = vendors.id
+        `, [], (err, materials) => {
             if (err) return res.status(500).json({ error: err.message });
-            jobs.forEach(job => {
-                job.parts = parts.filter(p => p.job_id === job.id);
+            
+            db.all(`
+                SELECT parts.*, materials.name as material_name 
+                FROM parts 
+                LEFT JOIN materials ON parts.material_id = materials.id
+            `, [], (err, parts) => {
+                if (err) return res.status(500).json({ error: err.message });
+                
+                jobs.forEach(job => {
+                    job.job_materials = materials.filter(m => m.job_id === job.id);
+                    job.parts = parts.filter(p => p.job_id === job.id);
+                });
+                res.json(jobs);
             });
-            res.json(jobs);
         });
     });
 });
 
 app.post('/api/jobs', [verifyToken, requireManager], (req, res) => {
-    const { name, customer_id, new_customer_name, due_date, notes, assigned_to, status } = req.body;
+    const { name, customer_id, new_customer_name, due_date, notes, assigned_to, status, quote_date, quote_number, po_date, job_materials } = req.body;
     const initialStatus = status || 'Quoting';
 
-    const insertJob = (custId) => {
+    let finalCustId = customer_id || null;
+
+    const insertMaterials = (jobId) => {
+        if (!job_materials || job_materials.length === 0) {
+            return res.json({ id: jobId, name: `JOB-${jobId}`, customer_id: finalCustId, due_date, assigned_to, status: initialStatus });
+        }
+        
+        let completed = 0;
+        let hasError = false;
+        job_materials.forEach(mat => {
+            db.run(
+                "INSERT INTO job_materials (job_id, material_id, vendor_id, quantity, units, cost, order_date, due_date, received_date) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                [jobId, mat.material_id || null, mat.vendor_id || null, mat.quantity || null, mat.units || null, mat.cost || null, mat.order_date || null, mat.due_date || null, mat.received_date || null],
+                (err) => {
+                    if (err) hasError = true;
+                    completed++;
+                    if (completed === job_materials.length) {
+                        res.json({ id: jobId, name: `JOB-${jobId}`, customer_id: finalCustId, due_date, assigned_to, status: initialStatus, materialError: hasError });
+                    }
+                }
+            );
+        });
+    };
+
+    const doInsert = () => {
         db.run(
-            "INSERT INTO jobs (name, customer_id, due_date, notes, assigned_to, status) VALUES (?, ?, ?, ?, ?, ?)",
-            [name, custId, due_date, notes, assigned_to, initialStatus],
+            "INSERT INTO jobs (name, customer_id, due_date, notes, assigned_to, status, quote_date, quote_number, po_date) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            [name, finalCustId, due_date, notes, assigned_to, initialStatus, quote_date, quote_number, po_date],
             function(err) {
                 if (err) return res.status(500).json({ error: err.message });
                 const jobId = this.lastID;
@@ -220,8 +282,8 @@ app.post('/api/jobs', [verifyToken, requireManager], (req, res) => {
                 
                 db.run("UPDATE jobs SET name = ? WHERE id = ?", [autonumberName, jobId], (updateErr) => {
                     if (updateErr) console.error("Error setting autonumber:", updateErr);
-                    logAction(req.userId, req.username, 'CREATE_JOB', 'job', jobId, JSON.stringify({ name: autonumberName, customer_id: custId }));
-                    res.json({ id: jobId, name: autonumberName, customer_id: custId, due_date, assigned_to, status: initialStatus });
+                    logAction(req.userId, req.username, 'CREATE_JOB', 'job', jobId, JSON.stringify({ name: autonumberName, customer_id: finalCustId }));
+                    insertMaterials(jobId);
                 });
             }
         );
@@ -230,24 +292,53 @@ app.post('/api/jobs', [verifyToken, requireManager], (req, res) => {
     if (new_customer_name) {
         db.run("INSERT INTO customers (name) VALUES (?)", [new_customer_name], function(err) {
             if (err) return res.status(500).json({ error: "Failed to create new customer: " + err.message });
-            insertJob(this.lastID);
+            finalCustId = this.lastID;
+            doInsert();
         });
     } else {
-        insertJob(customer_id);
+        doInsert();
     }
 });
 
 app.put('/api/jobs/:id', [verifyToken, requireManager], (req, res) => {
-    const { name, customer_id, new_customer_name, due_date, notes, assigned_to, status } = req.body;
+    const { name, customer_id, new_customer_name, due_date, notes, assigned_to, status, quote_date, quote_number, po_date, job_materials } = req.body;
 
-    const updateJob = (custId) => {
+    let finalCustId = customer_id || null;
+
+    const updateMaterials = () => {
+        db.run("DELETE FROM job_materials WHERE job_id = ?", [req.params.id], (err) => {
+            if (err) return res.status(500).json({ error: err.message });
+            
+            if (!job_materials || job_materials.length === 0) {
+                return res.json({ message: 'Job updated' });
+            }
+            
+            let completed = 0;
+            let hasError = false;
+            job_materials.forEach(mat => {
+                db.run(
+                    "INSERT INTO job_materials (job_id, material_id, vendor_id, quantity, units, cost, order_date, due_date, received_date) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    [req.params.id, mat.material_id || null, mat.vendor_id || null, mat.quantity || null, mat.units || null, mat.cost || null, mat.order_date || null, mat.due_date || null, mat.received_date || null],
+                    (err) => {
+                        if (err) hasError = true;
+                        completed++;
+                        if (completed === job_materials.length) {
+                            res.json({ message: 'Job updated', materialError: hasError });
+                        }
+                    }
+                );
+            });
+        });
+    };
+
+    const doUpdate = () => {
         db.run(
-            "UPDATE jobs SET name = COALESCE(?, name), customer_id = COALESCE(?, customer_id), notes = COALESCE(?, notes), assigned_to = COALESCE(?, assigned_to), due_date = COALESCE(?, due_date), status = COALESCE(?, status), updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-            [name, custId, notes, assigned_to, due_date, status, req.params.id],
+            "UPDATE jobs SET name = COALESCE(?, name), customer_id = COALESCE(?, customer_id), notes = COALESCE(?, notes), assigned_to = COALESCE(?, assigned_to), due_date = COALESCE(?, due_date), status = COALESCE(?, status), quote_date = COALESCE(?, quote_date), quote_number = COALESCE(?, quote_number), po_date = COALESCE(?, po_date), updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+            [name, finalCustId, notes, assigned_to, due_date, status, quote_date, quote_number, po_date, req.params.id],
             function(err) {
                 if (err) return res.status(500).json({ error: err.message });
                 logAction(req.userId, req.username, 'UPDATE_JOB', 'job', req.params.id, JSON.stringify(req.body));
-                res.json({ message: 'Job updated' });
+                updateMaterials();
             }
         );
     };
@@ -255,17 +346,18 @@ app.put('/api/jobs/:id', [verifyToken, requireManager], (req, res) => {
     if (new_customer_name) {
         db.run("INSERT INTO customers (name) VALUES (?)", [new_customer_name], function(err) {
             if (err) return res.status(500).json({ error: "Failed to create new customer: " + err.message });
-            updateJob(this.lastID);
+            finalCustId = this.lastID;
+            doUpdate();
         });
     } else {
-        updateJob(customer_id);
+        doUpdate();
     }
 });
 
 app.get('/api/jobs/:id', verifyToken, (req, res) => {
     const jobId = req.params.id;
     db.get(`
-        SELECT jobs.id, jobs.name, jobs.customer_id, jobs.due_date, jobs.status, jobs.notes, jobs.created_at, jobs.updated_at, jobs.assigned_to, users.username as assigned_to_username 
+        SELECT jobs.id, jobs.name, jobs.customer_id, jobs.due_date, jobs.status, jobs.notes, jobs.created_at, jobs.updated_at, jobs.assigned_to, jobs.quote_date, jobs.quote_number, jobs.po_date, users.username as assigned_to_username
         FROM jobs 
         LEFT JOIN users ON jobs.assigned_to = users.id 
         WHERE jobs.id = ?
@@ -274,15 +366,26 @@ app.get('/api/jobs/:id', verifyToken, (req, res) => {
         if (!job) return res.status(404).json({ error: 'Job not found' });
         
         db.all(`
-            SELECT parts.*, users.username as assigned_to_username, materials.name as material_name
-            FROM parts 
-            LEFT JOIN users ON parts.assigned_to = users.id 
-            LEFT JOIN materials ON parts.material_id = materials.id
-            WHERE job_id = ?
-        `, [jobId], (err, parts) => {
+            SELECT job_materials.*, materials.name as material_name, vendors.name as vendor_name
+            FROM job_materials
+            LEFT JOIN materials ON job_materials.material_id = materials.id
+            LEFT JOIN vendors ON job_materials.vendor_id = vendors.id
+            WHERE job_materials.job_id = ?
+        `, [jobId], (err, materials) => {
             if (err) return res.status(500).json({ error: err.message });
-            job.parts = parts;
-            res.json(job);
+            job.job_materials = materials;
+
+            db.all(`
+                SELECT parts.*, users.username as assigned_to_username, materials.name as material_name
+                FROM parts 
+                LEFT JOIN users ON parts.assigned_to = users.id 
+                LEFT JOIN materials ON parts.material_id = materials.id
+                WHERE job_id = ?
+            `, [jobId], (err, parts) => {
+                if (err) return res.status(500).json({ error: err.message });
+                job.parts = parts;
+                res.json(job);
+            });
         });
     });
 });
@@ -346,37 +449,42 @@ app.post('/api/jobs/:id/parts', [verifyToken, requireManager], (req, res) => {
     const jobId = req.params.id;
     const { part_number, description, quantity, material_id, new_material_name, assigned_to, due_date } = req.body;
     
-    const insertPart = (matId) => {
-        db.run(
-            "INSERT INTO parts (job_id, part_number, description, quantity, material_id, assigned_to, due_date) VALUES (?, ?, ?, ?, ?, ?, ?)",
-            [jobId, part_number, description, quantity, matId, assigned_to, due_date],
-            function(err) {
-                if (err) return res.status(500).json({ error: err.message });
-                const partId = this.lastID;
-                const autonumberName = `PRT-${partId}` + (part_number ? `: ${part_number}` : '');
-                
-                db.run("UPDATE parts SET part_number = ? WHERE id = ?", [autonumberName, partId], (updateErr) => {
-                    if (updateErr) console.error("Error setting autonumber:", updateErr);
-                    logAction(req.userId, req.username, 'CREATE_PART', 'part', partId, JSON.stringify({ part_number: autonumberName, description, material_id: matId }));
-                    res.json({ id: partId, part_number: autonumberName, assigned_to, due_date, material_id: matId });
-                });
-            }
-        );
-    };
+    db.get("SELECT COUNT(*) as count FROM parts WHERE job_id = ?", [jobId], (err, row) => {
+        if (err) return res.status(500).json({ error: err.message });
+        const partIndex = (row.count || 0) + 1;
 
-    if (material_id === 'new' && new_material_name) {
-        db.run("INSERT INTO materials (name) VALUES (?)", [new_material_name], function(err) {
-            if (err) return res.status(500).json({ error: err.message });
-            insertPart(this.lastID);
-        });
-    } else {
-        insertPart(material_id || null);
-    }
+        const insertPart = (matId) => {
+            db.run(
+                "INSERT INTO parts (job_id, part_number, description, quantity, material_id, assigned_to, due_date) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                [jobId, part_number, description, quantity, matId, assigned_to, due_date],
+                function(err) {
+                    if (err) return res.status(500).json({ error: err.message });
+                    const partId = this.lastID;
+                    const autonumberName = `${jobId}-${partIndex}` + (part_number ? `: ${part_number}` : '');
+                    
+                    db.run("UPDATE parts SET part_number = ? WHERE id = ?", [autonumberName, partId], (updateErr) => {
+                        if (updateErr) console.error("Error setting autonumber:", updateErr);
+                        logAction(req.userId, req.username, 'CREATE_PART', 'part', partId, JSON.stringify({ part_number: autonumberName, description, material_id: matId }));
+                        res.json({ id: partId, part_number: autonumberName, assigned_to, due_date, material_id: matId });
+                    });
+                }
+            );
+        };
+
+        if (material_id === 'new' && new_material_name) {
+            db.run("INSERT INTO materials (name) VALUES (?)", [new_material_name], function(err) {
+                if (err) return res.status(500).json({ error: err.message });
+                insertPart(this.lastID);
+            });
+        } else {
+            insertPart(material_id || null);
+        }
+    });
 });
 
 app.put('/api/parts/:id', [verifyToken, requireManager], (req, res) => {
     console.log("PUT /api/parts/:id called with body:", req.body);
-    const { part_number, description, quantity, material_id, new_material_name, assigned_to, due_date } = req.body;
+    const { part_number, description, quantity, material_id, new_material_name, assigned_to, due_date, status } = req.body;
     
     const updatePart = (matId) => {
         // Parse empty strings to null to ensure correct DB types
@@ -384,11 +492,11 @@ app.put('/api/parts/:id', [verifyToken, requireManager], (req, res) => {
         const finalAssignedTo = assigned_to === '' ? null : assigned_to;
         const finalDueDate = due_date === '' ? null : due_date;
 
-        console.log("Executing SQL with params:", [part_number, description, quantity, finalMatId, finalAssignedTo, finalDueDate, req.params.id]);
+        console.log("Executing SQL with params:", [part_number, description, quantity, finalMatId, finalAssignedTo, finalDueDate, status, req.params.id]);
 
         db.run(
-            "UPDATE parts SET part_number = COALESCE(?, part_number), description = COALESCE(?, description), quantity = COALESCE(?, quantity), material_id = ?, assigned_to = ?, due_date = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-            [part_number, description, quantity, finalMatId, finalAssignedTo, finalDueDate, req.params.id],
+            "UPDATE parts SET part_number = COALESCE(?, part_number), description = COALESCE(?, description), quantity = COALESCE(?, quantity), material_id = ?, assigned_to = ?, due_date = ?, status = COALESCE(?, status), updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+            [part_number, description, quantity, finalMatId, finalAssignedTo, finalDueDate, status, req.params.id],
             function(err) {
                 if (err) {
                     console.error("SQL Error in PUT /api/parts/:id:", err);
@@ -416,32 +524,42 @@ app.post('/api/parts/:id/processes', [verifyToken, requireManager], (req, res) =
     const partId = req.params.id;
     const { name, process_type_id, new_process_type_name, instructions, order_index, assigned_to, due_date } = req.body;
     
-    const insertProcess = (typeId) => {
-        db.run(
-            "INSERT INTO processes (part_id, name, process_type_id, instructions, order_index, assigned_to, due_date) VALUES (?, ?, ?, ?, ?, ?, ?)",
-            [partId, name, typeId, instructions, order_index, assigned_to, due_date],
-            function(err) {
-                if (err) return res.status(500).json({ error: err.message });
-                const processId = this.lastID;
-                const autonumberName = `PRC-${processId}` + (name ? `: ${name}` : '');
-                
-                db.run("UPDATE processes SET name = ? WHERE id = ?", [autonumberName, processId], (updateErr) => {
-                    if (updateErr) console.error("Error setting autonumber:", updateErr);
-                    logAction(req.userId, req.username, 'CREATE_PROCESS', 'process', processId, JSON.stringify({ name: autonumberName, process_type_id: typeId }));
-                    res.json({ id: processId, name: autonumberName, process_type_id: typeId, assigned_to, due_date });
-                });
-            }
-        );
-    };
-
-    if (process_type_id === 'new' && new_process_type_name) {
-        db.run("INSERT INTO process_types (name) VALUES (?)", [new_process_type_name], function(err) {
+    db.get("SELECT part_number FROM parts WHERE id = ?", [partId], (err, partRow) => {
+        if (err) return res.status(500).json({ error: err.message });
+        const partNum = partRow ? partRow.part_number.split(':')[0] : partId;
+        
+        db.get("SELECT COUNT(*) as count FROM processes WHERE part_id = ?", [partId], (err, countRow) => {
             if (err) return res.status(500).json({ error: err.message });
-            insertProcess(this.lastID);
+            const processIndex = (countRow.count || 0) + 1;
+            
+            const insertProcess = (typeId) => {
+                db.run(
+                    "INSERT INTO processes (part_id, name, process_type_id, instructions, order_index, assigned_to, due_date) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    [partId, name, typeId, instructions, order_index, assigned_to, due_date],
+                    function(err) {
+                        if (err) return res.status(500).json({ error: err.message });
+                        const processId = this.lastID;
+                        const autonumberName = `${partNum}-${processIndex}` + (name ? `: ${name}` : '');
+                        
+                        db.run("UPDATE processes SET name = ? WHERE id = ?", [autonumberName, processId], (updateErr) => {
+                            if (updateErr) console.error("Error setting autonumber:", updateErr);
+                            logAction(req.userId, req.username, 'CREATE_PROCESS', 'process', processId, JSON.stringify({ name: autonumberName, process_type_id: typeId }));
+                            res.json({ id: processId, name: autonumberName, process_type_id: typeId, assigned_to, due_date });
+                        });
+                    }
+                );
+            };
+
+            if (process_type_id === 'new' && new_process_type_name) {
+                db.run("INSERT INTO process_types (name) VALUES (?)", [new_process_type_name], function(err) {
+                    if (err) return res.status(500).json({ error: err.message });
+                    insertProcess(this.lastID);
+                });
+            } else {
+                insertProcess(process_type_id || null);
+            }
         });
-    } else {
-        insertProcess(process_type_id || null);
-    }
+    });
 });
 
 app.put('/api/processes/:id', verifyToken, (req, res) => {
@@ -842,6 +960,9 @@ app.use(express.static(frontendPath));
 
 app.use((req, res, next) => {
     if (req.method === 'GET' && !req.path.startsWith('/api')) {
+        res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+        res.setHeader('Pragma', 'no-cache');
+        res.setHeader('Expires', '0');
         res.sendFile(path.join(frontendPath, 'index.html'));
     } else {
         next();

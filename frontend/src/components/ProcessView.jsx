@@ -158,9 +158,8 @@ const ProcessView = () => {
   };
 
   const getStatusBadgeClass = (status) => {
-    if (status === 'Completed') return 'badge badge-completed';
-    if (status === 'In Progress') return 'badge badge-in-progress';
-    return 'badge badge-pending';
+    if (!status) return 'badge badge-pending';
+    return `badge badge-${status.toLowerCase().replace(' ', '-')}`;
   };
 
   if (loading) return <div style={{textAlign: 'center', marginTop: '3rem'}}>Loading part details...</div>;
@@ -292,8 +291,10 @@ const ProcessView = () => {
                 <label style={{ display: 'block', marginBottom: '0.5rem', color: 'var(--text-muted)' }}>Status</label>
                 <select value={updateData.status} onChange={e => setUpdateData({...updateData, status: e.target.value})}>
                   <option value="Pending">Pending</option>
-                  <option value="In Progress">In Progress</option>
-                  <option value="Completed">Completed</option>
+                  <option value="In Process">In Process</option>
+                  <option value="Paused">Paused</option>
+                  <option value="Partial">Partial</option>
+                  <option value="Complete">Complete</option>
                 </select>
               </div>
               

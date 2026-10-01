@@ -147,6 +147,30 @@ function initializeTables() {
             FOREIGN KEY(receiver_id) REFERENCES users(id)
         )`);
 
+        // Vendors Table
+        db.run(`CREATE TABLE IF NOT EXISTS vendors (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT UNIQUE,
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        )`);
+
+        // Job Materials Table
+        db.run(`CREATE TABLE IF NOT EXISTS job_materials (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            job_id INTEGER,
+            material_id INTEGER,
+            vendor_id INTEGER,
+            quantity REAL,
+            units TEXT,
+            cost REAL,
+            order_date TEXT,
+            due_date TEXT,
+            received_date TEXT,
+            FOREIGN KEY(job_id) REFERENCES jobs(id) ON DELETE CASCADE,
+            FOREIGN KEY(material_id) REFERENCES materials(id),
+            FOREIGN KEY(vendor_id) REFERENCES vendors(id)
+        )`);
+
         // Run migrations for existing tables
         runMigrations();
     });
@@ -161,7 +185,15 @@ function runMigrations() {
         "ALTER TABLE processes ADD COLUMN due_date TEXT;",
         "ALTER TABLE jobs ADD COLUMN customer_id INTEGER;",
         "ALTER TABLE parts ADD COLUMN material_id INTEGER;",
-        "ALTER TABLE processes ADD COLUMN process_type_id INTEGER;"
+        "ALTER TABLE processes ADD COLUMN process_type_id INTEGER;",
+        "ALTER TABLE jobs ADD COLUMN quote_date TEXT;",
+        "ALTER TABLE jobs ADD COLUMN quote_number TEXT;",
+        "ALTER TABLE jobs ADD COLUMN po_date TEXT;",
+        "ALTER TABLE jobs ADD COLUMN material_order_date TEXT;",
+        "ALTER TABLE jobs ADD COLUMN material_due_date TEXT;",
+        "ALTER TABLE jobs ADD COLUMN material_received_date TEXT;",
+        "ALTER TABLE jobs ADD COLUMN material_id INTEGER;",
+        "ALTER TABLE jobs ADD COLUMN vendor_id INTEGER;"
     ];
 
     migrations.forEach(sql => {
@@ -175,6 +207,18 @@ function runMigrations() {
                 console.log(`Migration ran successfully: ${sql}`);
             }
         });
+    });
+
+    // Data migration: move existing material tracking from jobs to job_materials
+    db.run(`
+        INSERT INTO job_materials (job_id, material_id, vendor_id, order_date, due_date, received_date)
+        SELECT id, material_id, vendor_id, material_order_date, material_due_date, material_received_date
+        FROM jobs
+        WHERE (material_id IS NOT NULL OR vendor_id IS NOT NULL OR material_order_date IS NOT NULL OR material_due_date IS NOT NULL OR material_received_date IS NOT NULL)
+        AND id NOT IN (SELECT job_id FROM job_materials)
+    `, (err) => {
+        if (err) console.error("Data migration to job_materials error:", err.message);
+        else console.log("Data migration to job_materials completed (if applicable).");
     });
 }
 
