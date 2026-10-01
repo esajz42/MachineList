@@ -897,6 +897,23 @@ app.get('/api/messages/unread-count', verifyToken, (req, res) => {
     });
 });
 
+app.get('/api/messages/conversations', verifyToken, (req, res) => {
+    const query = `
+        SELECT u.id, u.username, u.role,
+        MAX(m.created_at) as last_message_time,
+        SUM(CASE WHEN m.receiver_id = ? AND m.is_read = 0 THEN 1 ELSE 0 END) as unread_count
+        FROM users u
+        LEFT JOIN messages m ON (m.sender_id = u.id AND m.receiver_id = ?) OR (m.sender_id = ? AND m.receiver_id = u.id)
+        WHERE u.id != ?
+        GROUP BY u.id
+        ORDER BY unread_count DESC, last_message_time DESC, u.username ASC
+    `;
+    db.all(query, [req.userId, req.userId, req.userId, req.userId], (err, rows) => {
+        if (err) return res.status(500).json({ error: err.message });
+        res.json(rows);
+    });
+});
+
 app.get('/api/messages/conversation/:userId', verifyToken, (req, res) => {
     const otherUserId = req.params.userId;
     
