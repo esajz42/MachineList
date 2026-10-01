@@ -3,7 +3,7 @@ import { AuthContext } from '../AuthContext';
 import { 
   PieChart, Pie, Cell, Tooltip as RechartsTooltip, Legend, ResponsiveContainer
 } from 'recharts';
-import { Activity, CheckCircle, Calendar, AlertCircle } from 'lucide-react';
+import { Activity, CheckCircle, Calendar, AlertCircle, Package } from 'lucide-react';
 
 const COLORS = ['#f59e0b', '#3b82f6', '#10b981']; // Pending, In Progress, Completed
 
@@ -168,6 +168,16 @@ const AnalyticsView = () => {
           <div>
             <div style={{ color: 'var(--text-muted)', fontSize: '0.9rem' }}>Total Tracked Parts</div>
             <div style={{ fontSize: '2rem', fontWeight: 'bold' }}>{totalParts}</div>
+          </div>
+        </div>
+        
+        <div className="glass-panel" style={{ display: 'flex', alignItems: 'center', gap: '1.5rem' }}>
+          <div style={{ padding: '1rem', background: 'rgba(245, 158, 11, 0.2)', borderRadius: '12px', color: 'var(--warning)' }}>
+            <Package size={32} />
+          </div>
+          <div>
+            <div style={{ color: 'var(--text-muted)', fontSize: '0.9rem' }}>Pending Materials</div>
+            <div style={{ fontSize: '2rem', fontWeight: 'bold' }}>{stats.totalPendingMaterials || 0}</div>
           </div>
         </div>
       </div>

@@ -700,10 +700,32 @@ app.get('/api/stats', verifyToken, (req, res) => {
             `;
             if (assignedTo) { taskQuery += " AND processes.assigned_to = ?"; taskParams.push(assignedTo); }
             
+            taskQuery += ` UNION ALL 
+                SELECT 'material' as type, jm.job_id as entity_id, m.name as title, 'Pending' as status, jm.due_date, v.name as assigned_to_username
+                FROM job_materials jm 
+                JOIN materials m ON jm.material_id = m.id 
+                LEFT JOIN vendors v ON jm.vendor_id = v.id 
+                JOIN jobs j ON jm.job_id = j.id
+                WHERE (jm.received_date IS NULL OR jm.received_date = '')
+            `;
+            if (assignedTo) { taskQuery += " AND j.assigned_to = ?"; taskParams.push(assignedTo); }
+
             db.all(taskQuery, taskParams, (err, rows) => {
                 if (err) reject(err); else resolve({ taskList: rows });
             });
         }),
+        new Promise((resolve, reject) => {
+            let matQuery = "SELECT COUNT(*) as count FROM job_materials jm JOIN jobs j ON jm.job_id = j.id WHERE (jm.received_date IS NULL OR jm.received_date = '')";
+            let matParams = [];
+            if (assignedTo) {
+                matQuery += " AND j.assigned_to = ?";
+                matParams.push(assignedTo);
+            }
+            db.get(matQuery, matParams, (err, row) => {
+                if (err) reject(err); else resolve({ totalPendingMaterials: row ? row.count : 0 });
+            });
+        }),
+
         new Promise((resolve, reject) => {
             db.all(`
                 SELECT a.*, u.username 
@@ -787,6 +809,23 @@ app.get('/api/bi-stats', [verifyToken, requireManager], (req, res) => {
             `;
             db.all(q, params, (err, rows) => {
                 if (err) reject(err); else resolve({ biTrends: rows });
+            });
+        }),
+        // Vendor Performance
+        new Promise((resolve, reject) => {
+            let q = `
+                SELECT v.name as vendor_name, 
+                       SUM(jm.cost) as total_cost,
+                       SUM(CASE WHEN date(jm.received_date) <= date(jm.due_date) THEN 1 ELSE 0 END) as on_time,
+                       SUM(CASE WHEN date(jm.received_date) > date(jm.due_date) THEN 1 ELSE 0 END) as late
+                FROM job_materials jm
+                JOIN vendors v ON jm.vendor_id = v.id
+                JOIN jobs j ON jm.job_id = j.id
+                WHERE jm.cost IS NOT NULL ${dateFilter.replace('updated_at', 'j.updated_at')}
+                GROUP BY v.id
+            `;
+            db.all(q, params, (err, rows) => {
+                if (err) reject(err); else resolve({ vendorPerformance: rows });
             });
         })
     ])

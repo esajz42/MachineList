@@ -4,7 +4,7 @@ import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, ResponsiveContainer,
   LineChart, Line, PieChart, Pie, Cell, Legend
 } from 'recharts';
-import { Activity, Users, Settings, Target } from 'lucide-react';
+import { Activity, Users, Settings, Target, Truck } from 'lucide-react';
 
 const COLORS = ['#f59e0b', '#10b981', '#3b82f6', '#ef4444', '#8b5cf6'];
 
@@ -224,6 +224,59 @@ const BIDashboard = () => {
               </div>
             )}
           </div>
+        </div>
+
+      </div>
+
+      {/* Row 3: Vendors & Materials */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(400px, 1fr))', gap: '1.5rem' }}>
+        
+        {/* Vendor Costs Table */}
+        <div className="glass-panel">
+          <h3 style={{ marginBottom: '1rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+            <Truck size={18} color="var(--accent)" /> Vendor Material Costs & Performance
+          </h3>
+          {stats.vendorPerformance?.length > 0 ? (
+            <div style={{ overflowX: 'auto' }}>
+              <table className="glass-table" style={{ fontSize: '0.9rem' }}>
+                <thead>
+                  <tr>
+                    <th>Vendor</th>
+                    <th>Total Spend</th>
+                    <th>On-Time Deliveries</th>
+                    <th>Late Deliveries</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {stats.vendorPerformance.map((v, idx) => {
+                    const totalDeliveries = (v.on_time || 0) + (v.late || 0);
+                    const onTimePct = totalDeliveries > 0 ? Math.round(((v.on_time || 0) / totalDeliveries) * 100) : 0;
+                    return (
+                      <tr key={idx}>
+                        <td style={{ fontWeight: 500 }}>{v.vendor_name || 'Unknown'}</td>
+                        <td>${(v.total_cost || 0).toFixed(2)}</td>
+                        <td>
+                          {v.on_time || 0} 
+                          {totalDeliveries > 0 && <span style={{ color: 'var(--text-muted)', marginLeft: '0.5rem', fontSize: '0.75rem' }}>({onTimePct}%)</span>}
+                        </td>
+                        <td>
+                          {v.late > 0 ? (
+                            <span style={{ color: 'var(--error)', fontWeight: 'bold' }}>{v.late}</span>
+                          ) : (
+                            <span style={{ color: 'var(--success)' }}>0</span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <div style={{ padding: '2rem', textAlign: 'center', color: 'var(--text-muted)' }}>
+              No material orders found in this period.
+            </div>
+          )}
         </div>
 
       </div>
