@@ -7,6 +7,8 @@
   --accent: #3b82f6; /* Blue */
   --accent-hover: #2563eb;
   --success: #10b981;
+  --completed: #a7e8bd;
+  --completed-text: #14532d;
   --warning: #f59e0b;
   --danger: #ef4444;
   --border-color: rgba(255, 255, 255, 0.1);
@@ -169,7 +171,7 @@ input:focus, select:focus, textarea:focus {
 .badge-in-progress, .badge-in-process { background: rgba(59, 130, 246, 0.2); color: var(--accent); border: 1px solid rgba(59, 130, 246, 0.3); }
 .badge-partial { background: rgba(59, 130, 246, 0.1); color: var(--accent); border: 1px dashed rgba(59, 130, 246, 0.5); }
 .badge-paused { background: rgba(239, 68, 68, 0.2); color: var(--error); border: 1px solid rgba(239, 68, 68, 0.3); }
-.badge-completed, .badge-complete { background: rgba(16, 185, 129, 0.2); color: var(--success); border: 1px solid rgba(16, 185, 129, 0.3); }
+.badge-completed, .badge-complete { background: var(--completed); color: var(--completed-text); border: 1px solid #86efac; font-weight: 600; }
 
 /* Top Nav */
 .navbar {

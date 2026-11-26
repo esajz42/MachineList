@@ -174,7 +174,7 @@ const ProcessView = () => {
       <div className="glass-panel" style={{ marginBottom: '2rem' }}>
         <div className="flex-between">
           <h2>Part: {part.part_number}</h2>
-          <span className="badge badge-in-progress">{part.status}</span>
+          <span className={getStatusBadgeClass(part.status)}>{part.status}</span>
         </div>
         <div style={{ color: 'var(--text-muted)' }}>
           <p>{part.description}</p>
@@ -193,7 +193,7 @@ const ProcessView = () => {
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
         {part.processes?.map((proc, index) => (
-          <div key={proc.id} className="glass-panel" style={{ borderLeft: proc.status === 'Completed' ? '4px solid var(--success)' : '4px solid var(--border-color)' }}>
+          <div key={proc.id} className="glass-panel" style={{ borderLeft: proc.status === 'Completed' ? '4px solid var(--completed)' : '4px solid var(--border-color)' }}>
             <div className="flex-between">
               <h4 style={{ margin: 0, display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
                 <span style={{ 

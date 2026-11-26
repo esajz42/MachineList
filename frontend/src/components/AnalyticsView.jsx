@@ -5,7 +5,7 @@ import {
 } from 'recharts';
 import { Activity, CheckCircle, Calendar, AlertCircle, Package } from 'lucide-react';
 
-const COLORS = ['#f59e0b', '#3b82f6', '#10b981']; // Pending, In Progress, Completed
+const COLORS = ['#f59e0b', '#3b82f6', '#a7e8bd']; // Pending, In Progress, Completed
 
 const AnalyticsView = () => {
   const { user } = useContext(AuthContext);
